@@ -1,4 +1,8 @@
 import { PrismaClient } from "@prisma/client";
+import { applyDatabaseEnv } from "./lib/database-env.js";
+
+// Map prefixed Neon variables (e.g. PAGENEXT_DATABASE_URL) onto the names Prisma reads.
+applyDatabaseEnv(process.env);
 
 declare global {
   // eslint-disable-next-line no-var

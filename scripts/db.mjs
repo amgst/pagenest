@@ -1,14 +1,9 @@
-// Runs a database command (e.g. `prisma migrate deploy`) with Neon's connection
-// variables resolved, so builds work whether Neon was added through the Vercel
-// integration or by hand.
-//
-//   DATABASE_URL            pooled connection (the app uses this)
-//   DATABASE_URL_UNPOOLED   direct connection (migrations need this)
-//
-// If DATABASE_URL_UNPOOLED is missing it falls back to DIRECT_URL /
-// POSTGRES_URL_NON_POOLING, or derives it from DATABASE_URL by dropping Neon's
-// "-pooler" host suffix.
+// Runs a database command (e.g. `prisma migrate deploy`) with the Neon connection
+// strings mapped onto the names Prisma reads (DATABASE_URL, DATABASE_URL_UNPOOLED).
+// Works with Neon's Vercel integration, including a custom prefix such as
+// PAGENEXT_DATABASE_URL, and with variables added by hand.
 import { spawnSync } from "node:child_process";
+import { applyDatabaseEnv } from "../app/lib/database-env.js";
 
 try {
   process.loadEnvFile(); // local .env; does not override variables already set
@@ -16,27 +11,18 @@ try {
   // no .env file (e.g. on Vercel)
 }
 
-const env = process.env;
+const { pooledFrom, directFrom } = applyDatabaseEnv(process.env);
 
-if (!env.DATABASE_URL) {
+if (!pooledFrom) {
   console.error(
-    "\n✖ DATABASE_URL is not set.\n" +
-      "  Add your Neon pooled connection string as DATABASE_URL\n" +
-      "  (locally in .env; on Vercel in Project Settings › Environment Variables, or via the Neon integration).\n",
+    "\n✖ No database connection string found.\n" +
+      "  Set DATABASE_URL to your Neon pooled connection string (locally in .env), or connect\n" +
+      "  Neon to the Vercel project (Storage › Neon). Prefixed names like MYAPP_DATABASE_URL also work.\n",
   );
   process.exit(1);
 }
-
-if (!env.DATABASE_URL_UNPOOLED) {
-  const fallback =
-    env.DIRECT_URL || env.POSTGRES_URL_NON_POOLING || env.DATABASE_URL.replace(/-pooler(?=\.)/, "");
-  env.DATABASE_URL_UNPOOLED = fallback;
-  const source = env.DIRECT_URL
-    ? "DIRECT_URL"
-    : env.POSTGRES_URL_NON_POOLING
-      ? "POSTGRES_URL_NON_POOLING"
-      : "DATABASE_URL (without -pooler)";
-  console.warn(`ℹ DATABASE_URL_UNPOOLED not set; using ${source} for migrations.`);
+if (pooledFrom !== "DATABASE_URL" || directFrom !== "DATABASE_URL_UNPOOLED") {
+  console.log(`ℹ Database: app uses ${pooledFrom}; migrations use ${directFrom}.`);
 }
 
 const command = process.argv.slice(2).join(" ");
@@ -44,5 +30,5 @@ if (!command) {
   console.error("Usage: node scripts/db.mjs <command>");
   process.exit(1);
 }
-const result = spawnSync(command, { stdio: "inherit", shell: true, env });
+const result = spawnSync(command, { stdio: "inherit", shell: true, env: process.env });
 process.exit(result.status ?? 1);
