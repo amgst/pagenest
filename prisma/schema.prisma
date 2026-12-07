@@ -3,12 +3,14 @@ generator client {
 }
 
 // Postgres on Neon (https://neon.tech).
-// DATABASE_URL: Neon's *pooled* connection string (host contains "-pooler"), used by the app.
-// DIRECT_URL:   Neon's direct connection string, used by `prisma migrate`.
+// These are the variable names Neon's Vercel integration sets automatically.
+// DATABASE_URL:          Neon's *pooled* connection string (host contains "-pooler"), used by the app.
+// DATABASE_URL_UNPOOLED: Neon's direct connection string, used by `prisma migrate`.
+//                        scripts/db.mjs fills it in from DATABASE_URL if it is missing.
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 // Shopify OAuth sessions (managed by @shopify/shopify-app-session-storage-prisma)

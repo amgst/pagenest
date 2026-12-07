@@ -36,7 +36,7 @@ Requirements: Node 20.19+ or 22.12+, the Shopify CLI, a Partner account with a d
 
 1. In Neon, create a project, open **Connect**, and copy two connection strings into `.env`:
    - `DATABASE_URL`: the **pooled** string (host contains `-pooler`).
-   - `DIRECT_URL`: the **direct** string (same host without `-pooler`), used for migrations.
+   - `DATABASE_URL_UNPOOLED`: the **direct** string (same host without `-pooler`), used for migrations. Optional: if it's empty, it is derived from `DATABASE_URL`.
 2. Then:
 
 ```sh
@@ -58,8 +58,8 @@ npm run build
 
 ## Deploy
 
-1. Use your Neon production branch: set `DATABASE_URL` (pooled) and `DIRECT_URL` (direct) in your host's environment variables.
-2. Host the app (Vercel works out of the box through `vercel-build`; there is also a `Dockerfile`). Set `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL`, `SCOPES`, `DATABASE_URL` and `DIRECT_URL`. `vercel-build` runs `prisma migrate deploy` on every deploy.
+1. Add Neon to the Vercel project (Storage › Neon, or the Neon integration). It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you. On other hosts, set `DATABASE_URL` yourself.
+2. Host the app (Vercel works out of the box through `vercel-build`; there is also a `Dockerfile`). Set `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL`, `SCOPES` and `DATABASE_URL`. `vercel-build` runs `prisma migrate deploy` on every deploy.
 3. Update `application_url` and `redirect_urls` in `shopify.app.toml`, then run `npm run deploy`.
 
 ## Notes and limits

@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "react-router build",
-    "vercel-build": "prisma generate && prisma migrate deploy && react-router build",
+    "vercel-build": "prisma generate && node scripts/db.mjs prisma migrate deploy && react-router build",
     "dev": "shopify app dev",
     "config:link": "shopify app config link",
     "generate": "shopify app generate",
@@ -12,7 +12,7 @@
     "env": "shopify app env",
     "start": "react-router-serve ./build/server/index.js",
     "docker-start": "npm run setup && npm run start",
-    "setup": "prisma generate && prisma migrate deploy",
+    "setup": "prisma generate && node scripts/db.mjs prisma migrate deploy",
     "lint": "eslint --ignore-path .eslintignore --cache --cache-location ./node_modules/.cache/eslint .",
     "test": "esbuild tests/render.test.tsx tests/editor.test.tsx --bundle --platform=node --format=esm --jsx=automatic --packages=external --loader:.css=empty --outdir=.test-build --out-extension:.js=.mjs --log-level=warning && node --test .test-build/render.test.mjs .test-build/editor.test.mjs",
     "shopify": "shopify",
