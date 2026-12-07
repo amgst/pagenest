@@ -1,0 +1,716 @@
+// Renders a PageDoc to markup. The same components draw the editor canvas and
+// produce the HTML that is published to the Online Store, so what you see in
+// the editor is what customers get. Inline styles only: theme CSS can't be
+// relied on, and <style> tags are not guaranteed to survive in page bodies.
+import type { CSSProperties, ReactNode } from "react";
+import {
+  asItems,
+  asStringArray,
+  num,
+  safeHref,
+  safeImageSrc,
+  str,
+  videoEmbedUrl,
+  type Block,
+  type PageDoc,
+} from "./schema";
+
+export interface ProductCard {
+  id: string;
+  title: string;
+  handle: string;
+  status: string;
+  image: { url: string; alt: string } | null;
+  price: string;
+  compareAtPrice: string | null;
+  currency: string;
+  variantId: string | null;
+  available: boolean;
+}
+
+export interface CollectionCard {
+  id: string;
+  title: string;
+  handle: string;
+  products: ProductCard[];
+}
+
+export interface ResolvedData {
+  products: Record<string, ProductCard>;
+  collections: Record<string, CollectionCard>;
+}
+
+export const EMPTY_DATA: ResolvedData = { products: {}, collections: {} };
+
+export type RenderMode = "editor" | "live";
+
+interface Ctx {
+  accent: string;
+  data: ResolvedData;
+  mode: RenderMode;
+}
+
+const WIDTHS = { narrow: 680, normal: 1120, full: 99999 } as const;
+
+const PLACEHOLDER_ART =
+  "radial-gradient(circle at 72% 30%, #edb7a8 0 18%, transparent 18.5%), linear-gradient(135deg, #f6d8cf, #f9eee7 55%, #d9dfce)";
+
+export function formatMoney(amount: string, currency: string): string {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return amount;
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency }).format(n);
+  } catch {
+    return `${n.toFixed(2)} ${currency}`;
+  }
+}
+
+/** The whole page, as published. */
+export function PageView({ doc, data, mode }: { doc: PageDoc; data: ResolvedData; mode: RenderMode }) {
+  return (
+    <div data-pagenest="" style={{ width: "100%", boxSizing: "border-box" }}>
+      {doc.blocks.map((b) => (
+        <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} />
+      ))}
+    </div>
+  );
+}
+
+export function BlockView({
+  block,
+  accent,
+  data,
+  mode,
+}: {
+  block: Block;
+  accent: string;
+  data: ResolvedData;
+  mode: RenderMode;
+}) {
+  if (block.style.hidden && mode === "live") return null;
+  const ctx: Ctx = { accent, data, mode };
+  const inner = renderInner(block, ctx);
+  if (inner === null) return null;
+  const s = block.style;
+  return (
+    <section
+      style={{
+        background: s.bg,
+        color: s.color,
+        textAlign: s.align,
+        padding: `${num(s.padY, 48)}px 0`,
+        margin: 0,
+        boxSizing: "border-box",
+        opacity: block.style.hidden ? 0.45 : undefined,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: WIDTHS[s.width] ?? WIDTHS.normal,
+          margin: "0 auto",
+          padding: s.width === "full" ? 0 : "0 20px",
+          boxSizing: "border-box",
+        }}
+      >
+        {inner}
+      </div>
+    </section>
+  );
+}
+
+// ---------- shared bits ----------
+
+const headingSizes = { s: 20, m: 26, l: 34, xl: 46 } as const;
+
+function H({ level = "h2", size = "l", children }: { level?: string; size?: string; children: ReactNode }) {
+  const Tag = (["h1", "h2", "h3"].includes(level) ? level : "h2") as "h1" | "h2" | "h3";
+  const px = headingSizes[size as keyof typeof headingSizes] ?? headingSizes.l;
+  return (
+    <Tag
+      style={{
+        fontSize: `clamp(${Math.round(px * 0.72)}px, 4vw, ${px}px)`,
+        lineHeight: 1.15,
+        margin: "0 0 12px",
+        color: "inherit",
+        fontWeight: 700,
+      }}
+    >
+      {children}
+    </Tag>
+  );
+}
+
+function Paragraphs({ text, style }: { text: string; style?: CSSProperties }) {
+  const paras = text.split(/\n\s*\n/).filter((p) => p.trim());
+  return (
+    <>
+      {paras.map((p, i) => (
+        <p key={i} style={{ margin: "0 0 12px", lineHeight: 1.65, opacity: 0.85, ...style }}>
+          {p.split("\n").map((line, j) => (
+            <span key={j}>
+              {j > 0 && <br />}
+              {line}
+            </span>
+          ))}
+        </p>
+      ))}
+    </>
+  );
+}
+
+function Button({
+  label,
+  href,
+  accent,
+  variant = "solid",
+}: {
+  label: string;
+  href: string;
+  accent: string;
+  variant?: string;
+}) {
+  if (!label.trim()) return null;
+  const outline = variant === "outline";
+  return (
+    <a
+      href={safeHref(href)}
+      style={{
+        display: "inline-block",
+        background: outline ? "transparent" : accent,
+        color: outline ? accent : "#ffffff",
+        border: `2px solid ${accent}`,
+        borderRadius: 999,
+        padding: "12px 24px",
+        fontWeight: 600,
+        fontSize: 15,
+        lineHeight: 1.2,
+        textDecoration: "none",
+        marginTop: 8,
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
+function Img({ src, alt, ratio, radius = 12 }: { src: string; alt: string; ratio?: string; radius?: number }) {
+  const safe = safeImageSrc(src);
+  if (!safe) {
+    return (
+      <div
+        role="img"
+        aria-label={alt || "Image placeholder"}
+        style={{
+          width: "100%",
+          aspectRatio: ratio ?? "4 / 3",
+          background: PLACEHOLDER_ART,
+          borderRadius: radius,
+        }}
+      />
+    );
+  }
+  return (
+    <img
+      src={safe}
+      alt={alt}
+      loading="lazy"
+      style={{
+        display: "block",
+        width: "100%",
+        height: ratio ? undefined : "auto",
+        aspectRatio: ratio,
+        objectFit: "cover",
+        borderRadius: radius,
+      }}
+    />
+  );
+}
+
+function EditorHint({ children }: { children: ReactNode }) {
+  return (
+    <div
+      style={{
+        border: "1.5px dashed #d9a3a8",
+        borderRadius: 12,
+        padding: "28px 16px",
+        textAlign: "center",
+        color: "#9a5a61",
+        background: "#fff8f7",
+        fontSize: 14,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+const twoCol: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 40, alignItems: "center" };
+const col: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+
+// ---------- products ----------
+
+function ProductGrid({ products, ctx, addToCart }: { products: ProductCard[]; ctx: Ctx; addToCart: boolean }) {
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fill, minmax(min(200px, 100%), 1fr))",
+        gap: 20,
+        marginTop: 24,
+        textAlign: "left",
+      }}
+    >
+      {products.map((p) => (
+        <ProductTile key={p.id} p={p} ctx={ctx} addToCart={addToCart} />
+      ))}
+    </div>
+  );
+}
+
+function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCart: boolean }) {
+  const url = `/products/${p.handle}`;
+  const onSale = p.compareAtPrice && Number(p.compareAtPrice) > Number(p.price);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <a href={url} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+        {p.image ? (
+          <img
+            src={`${p.image.url}${p.image.url.includes("?") ? "&" : "?"}width=600`}
+            alt={p.image.alt || p.title}
+            loading="lazy"
+            style={{
+              display: "block",
+              width: "100%",
+              aspectRatio: "1 / 1",
+              objectFit: "cover",
+              borderRadius: 10,
+              background: "#f3efec",
+            }}
+          />
+        ) : (
+          <div style={{ width: "100%", aspectRatio: "1 / 1", borderRadius: 10, background: "#f3efec" }} />
+        )}
+        <div style={{ fontWeight: 600, marginTop: 10, lineHeight: 1.35 }}>{p.title}</div>
+      </a>
+      <div style={{ fontSize: 15 }}>
+        <span style={{ color: onSale ? ctx.accent : "inherit", fontWeight: onSale ? 600 : 400 }}>
+          {formatMoney(p.price, p.currency)}
+        </span>
+        {onSale && (
+          <s style={{ opacity: 0.55, marginLeft: 8 }}>{formatMoney(p.compareAtPrice!, p.currency)}</s>
+        )}
+        {ctx.mode === "editor" && p.status !== "ACTIVE" && (
+          <span style={{ marginLeft: 8, fontSize: 11, background: "#eee", borderRadius: 4, padding: "2px 6px" }}>
+            {p.status.toLowerCase()} · hidden on store
+          </span>
+        )}
+      </div>
+      {addToCart && p.variantId && (
+        <form method="post" action="/cart/add" style={{ margin: 0 }}>
+          <input type="hidden" name="id" value={p.variantId} />
+          <input type="hidden" name="quantity" value="1" />
+          <button
+            type="submit"
+            disabled={!p.available}
+            style={{
+              width: "100%",
+              padding: "10px 14px",
+              borderRadius: 999,
+              border: `1.5px solid ${ctx.accent}`,
+              background: "transparent",
+              color: ctx.accent,
+              fontWeight: 600,
+              fontSize: 14,
+              cursor: p.available ? "pointer" : "not-allowed",
+              opacity: p.available ? 1 : 0.5,
+            }}
+          >
+            {p.available ? "Add to cart" : "Sold out"}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function visibleProducts(list: ProductCard[], ctx: Ctx): ProductCard[] {
+  return ctx.mode === "live" ? list.filter((p) => p.status === "ACTIVE") : list;
+}
+
+// ---------- blocks ----------
+
+function renderInner(block: Block, ctx: Ctx): ReactNode | null {
+  const p = block.props;
+  switch (block.type) {
+    case "heading":
+      return (
+        <H level={str(p.level, "h2")} size={str(p.size, "l")}>
+          {str(p.text)}
+        </H>
+      );
+
+    case "text":
+      return <Paragraphs text={str(p.text)} style={{ opacity: 1 }} />;
+
+    case "image": {
+      const img = <Img src={str(p.src)} alt={str(p.alt)} radius={num(p.radius, 12)} ratio={safeImageSrc(str(p.src)) ? undefined : "16 / 7"} />;
+      const link = str(p.link).trim();
+      return link ? (
+        <a href={safeHref(link)} style={{ display: "block" }}>
+          {img}
+        </a>
+      ) : (
+        img
+      );
+    }
+
+    case "button":
+      return <Button label={str(p.label)} href={str(p.link)} accent={ctx.accent} variant={str(p.variant)} />;
+
+    case "divider":
+      return <hr style={{ border: 0, borderTop: "1px solid currentColor", opacity: 0.15, margin: 0 }} />;
+
+    case "spacer":
+      return <div aria-hidden="true" style={{ height: num(p.height, 48) }} />;
+
+    case "hero": {
+      const centered = str(p.layout) === "centered";
+      const copy = (
+        <div style={centered ? { maxWidth: 720, margin: "0 auto", textAlign: "center" } : col}>
+          {str(p.eyebrow) && (
+            <div style={{ fontSize: 12, letterSpacing: 1.6, fontWeight: 700, color: ctx.accent, marginBottom: 14 }}>
+              {str(p.eyebrow)}
+            </div>
+          )}
+          <H level="h1" size="xl">
+            {str(p.heading)}
+          </H>
+          <Paragraphs text={str(p.text)} style={{ fontSize: 17 }} />
+          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+        </div>
+      );
+      if (centered) {
+        const bg = safeImageSrc(str(p.image));
+        return bg ? (
+          <div
+            style={{
+              backgroundImage: `linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,.35)), url("${bg}")`,
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+              borderRadius: 16,
+              padding: "72px 24px",
+              color: "#fff",
+            }}
+          >
+            {copy}
+          </div>
+        ) : (
+          copy
+        );
+      }
+      return (
+        <div style={twoCol}>
+          {copy}
+          <div style={col}>
+            <Img src={str(p.image)} alt={str(p.heading)} ratio="5 / 4" radius={20} />
+          </div>
+        </div>
+      );
+    }
+
+    case "benefits": {
+      const items = asItems(p.items);
+      return (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))",
+            gap: 24,
+          }}
+        >
+          {items.map((it, i) => (
+            <div key={i}>
+              <div style={{ fontSize: 28, lineHeight: 1, marginBottom: 10 }}>{str(it.icon)}</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>{str(it.title)}</div>
+              {str(it.text) && <div style={{ opacity: 0.75, fontSize: 14 }}>{str(it.text)}</div>}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    case "products": {
+      const ids = asStringArray(p.productIds);
+      const products = visibleProducts(
+        ids.map((id) => ctx.data.products[id]).filter((x): x is ProductCard => !!x),
+        ctx,
+      );
+      if (!products.length && ctx.mode === "live") return null;
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {products.length ? (
+            <ProductGrid products={products} ctx={ctx} addToCart={str(p.addToCart) !== "no"} />
+          ) : (
+            <div style={{ marginTop: 24 }}>
+              <EditorHint>Choose products in the settings panel to show them here.</EditorHint>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    case "collection": {
+      const c = ctx.data.collections[str(p.collectionId)];
+      const products = c ? visibleProducts(c.products, ctx).slice(0, num(p.limit, 8)) : [];
+      if (!products.length && ctx.mode === "live") return null;
+      const heading = str(p.heading) || c?.title || "";
+      return (
+        <>
+          {heading && <H>{heading}</H>}
+          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {products.length ? (
+            <ProductGrid products={products} ctx={ctx} addToCart={str(p.addToCart) !== "no"} />
+          ) : (
+            <div style={{ marginTop: 24 }}>
+              <EditorHint>
+                {c ? "This collection has no products yet." : "Choose a collection in the settings panel."}
+              </EditorHint>
+            </div>
+          )}
+          {c && (
+            <div style={{ marginTop: 24 }}>
+              <Button label="View all" href={`/collections/${c.handle}`} accent={ctx.accent} variant="outline" />
+            </div>
+          )}
+        </>
+      );
+    }
+
+    case "imageText": {
+      const right = str(p.imageSide) === "right";
+      const image = (
+        <div style={{ ...col, order: right ? 2 : 0 }}>
+          <Img src={str(p.image)} alt={str(p.heading)} ratio="4 / 3" radius={16} />
+        </div>
+      );
+      return (
+        <div style={twoCol}>
+          {image}
+          <div style={{ ...col, order: 1 }}>
+            <H>{str(p.heading)}</H>
+            <Paragraphs text={str(p.text)} />
+            <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+          </div>
+        </div>
+      );
+    }
+
+    case "testimonials": {
+      const items = asItems(p.items);
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))",
+              gap: 20,
+              marginTop: 20,
+            }}
+          >
+            {items.map((it, i) => (
+              <figure
+                key={i}
+                style={{
+                  margin: 0,
+                  background: "rgba(255,255,255,.75)",
+                  border: "1px solid rgba(0,0,0,.06)",
+                  borderRadius: 14,
+                  padding: 22,
+                  textAlign: "left",
+                }}
+              >
+                <div style={{ color: ctx.accent, letterSpacing: 2, marginBottom: 10 }} aria-label="5 stars">
+                  ★★★★★
+                </div>
+                <blockquote style={{ margin: 0, lineHeight: 1.6, border: 0, padding: 0, fontStyle: "normal" }}>
+                  “{str(it.quote)}”
+                </blockquote>
+                <figcaption style={{ marginTop: 14, fontWeight: 600, fontSize: 14 }}>— {str(it.author)}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </>
+      );
+    }
+
+    case "faq": {
+      const items = asItems(p.items);
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          <div style={{ marginTop: 16, textAlign: "left" }}>
+            {items.map((it, i) => (
+              <details
+                key={i}
+                open={ctx.mode === "editor" && i === 0}
+                style={{ borderBottom: "1px solid rgba(0,0,0,.1)", padding: "16px 0" }}
+              >
+                <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 16 }}>{str(it.q)}</summary>
+                <div style={{ marginTop: 10 }}>
+                  <Paragraphs text={str(it.a)} />
+                </div>
+              </details>
+            ))}
+          </div>
+        </>
+      );
+    }
+
+    case "newsletter":
+      return (
+        <>
+          <H>{str(p.heading)}</H>
+          <Paragraphs text={str(p.text)} />
+          {/* Shopify's built-in customer form: subscribes the email to marketing. */}
+          <form
+            method="post"
+            action="/contact#pagenest_newsletter"
+            acceptCharset="UTF-8"
+            id="pagenest_newsletter"
+            style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 12 }}
+          >
+            <input type="hidden" name="form_type" value="customer" />
+            <input type="hidden" name="utf8" value="✓" />
+            <input type="hidden" name="contact[tags]" value="newsletter,pagenest" />
+            <input
+              type="email"
+              name="contact[email]"
+              required
+              placeholder="Email address"
+              aria-label="Email address"
+              style={inputStyle({ flex: "1 1 220px", maxWidth: 340 })}
+            />
+            <button type="submit" style={submitStyle(ctx.accent)}>
+              {str(p.buttonLabel, "Subscribe")}
+            </button>
+          </form>
+        </>
+      );
+
+    case "contactForm":
+      return (
+        <>
+          <H>{str(p.heading)}</H>
+          <Paragraphs text={str(p.text)} />
+          <form
+            method="post"
+            action="/contact#pagenest_contact"
+            acceptCharset="UTF-8"
+            id="pagenest_contact"
+            style={{ display: "grid", gap: 12, marginTop: 12, textAlign: "left" }}
+          >
+            <input type="hidden" name="form_type" value="contact" />
+            <input type="hidden" name="utf8" value="✓" />
+            <input name="contact[name]" placeholder="Name" aria-label="Name" style={inputStyle()} />
+            <input
+              type="email"
+              name="contact[email]"
+              required
+              placeholder="Email"
+              aria-label="Email"
+              style={inputStyle()}
+            />
+            <textarea
+              name="contact[body]"
+              required
+              rows={5}
+              placeholder="Message"
+              aria-label="Message"
+              style={inputStyle({ resize: "vertical" })}
+            />
+            <div>
+              <button type="submit" style={submitStyle(ctx.accent)}>
+                {str(p.buttonLabel, "Send")}
+              </button>
+            </div>
+          </form>
+        </>
+      );
+
+    case "video": {
+      const src = videoEmbedUrl(str(p.url));
+      if (!src && ctx.mode === "live") return null;
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {src ? (
+            <div style={{ position: "relative", aspectRatio: "16 / 9", borderRadius: 14, overflow: "hidden" }}>
+              <iframe
+                src={src}
+                title={str(p.heading) || "Video"}
+                loading="lazy"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
+              />
+            </div>
+          ) : (
+            <EditorHint>Paste a YouTube or Vimeo link in the settings panel.</EditorHint>
+          )}
+        </>
+      );
+    }
+
+    case "map": {
+      const address = str(p.address).trim();
+      if (!address) {
+        return ctx.mode === "live" ? null : <EditorHint>Enter an address in the settings panel.</EditorHint>;
+      }
+      return (
+        <iframe
+          src={`https://maps.google.com/maps?q=${encodeURIComponent(address)}&output=embed`}
+          title={`Map of ${address}`}
+          loading="lazy"
+          style={{ width: "100%", height: num(p.height, 360), border: 0, borderRadius: 14, display: "block" }}
+        />
+      );
+    }
+
+    case "html":
+      return <div dangerouslySetInnerHTML={{ __html: str(p.code) }} />;
+
+    default:
+      return null;
+  }
+}
+
+function inputStyle(extra: CSSProperties = {}): CSSProperties {
+  return {
+    padding: "12px 14px",
+    borderRadius: 10,
+    border: "1px solid rgba(0,0,0,.18)",
+    font: "inherit",
+    fontSize: 15,
+    background: "#fff",
+    color: "#222",
+    boxSizing: "border-box",
+    width: "100%",
+    ...extra,
+  };
+}
+
+function submitStyle(accent: string): CSSProperties {
+  return {
+    padding: "12px 22px",
+    borderRadius: 999,
+    border: 0,
+    background: accent,
+    color: "#fff",
+    fontWeight: 600,
+    fontSize: 15,
+    cursor: "pointer",
+  };
+}

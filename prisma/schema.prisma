@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// SQLite for local development. For production switch provider to "postgresql"
+// and point DATABASE_URL at a hosted database (see README).
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Shopify OAuth sessions (managed by @shopify/shopify-app-session-storage-prisma)
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// A page built in the PageNest editor.
+model Page {
+  id              String    @id @default(cuid())
+  shop            String
+  title           String
+  // JSON-encoded PageDoc (see app/editor/schema.ts)
+  content         String
+  // Space-separated product/collection GIDs the page shows, so product webhooks can find it.
+  refs            String    @default("")
+  // Shopify Online Store page this is published to.
+  shopifyPageId   String?
+  handle          String?
+  isPublished     Boolean   @default(false)
+  // Saved edits that are not on the storefront yet.
+  hasChanges      Boolean   @default(true)
+  // Hash of the last body sent to Shopify, to skip no-op republishes.
+  publishedHash   String?
+  publishedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([shop])
+}
