@@ -1,0 +1,765 @@
+// The PageNest page editor: element library, live canvas, and settings panel.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent } from "react";
+import { useFetcher } from "react-router";
+import { SaveBar, TitleBar, useAppBridge } from "@shopify/app-bridge-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Layers,
+  Loader2,
+  Monitor,
+  PanelsTopLeft,
+  Redo2,
+  Search,
+  Smartphone,
+  Tablet,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import { BLOCK_ICONS } from "./icons";
+import { ContentPanel, PagePanel, StylePanel, type PickerApi } from "./Inspector";
+import { BlockView, type ResolvedData } from "./render";
+import {
+  BLOCKS,
+  BLOCK_MAP,
+  cloneBlock,
+  collectRefs,
+  createBlock,
+  GROUPS,
+  toHandle,
+  type Block,
+  type BlockStyle,
+  type BlockType,
+  type PageDoc,
+  type Props,
+} from "./schema";
+
+export interface PageMeta {
+  id: string;
+  isPublished: boolean;
+  hasChanges: boolean;
+  shopifyPageId: string | null;
+}
+
+interface Snap {
+  doc: PageDoc;
+  title: string;
+  handle: string;
+}
+
+type ActionResult =
+  | { ok: true; intent: string; meta: PageMeta; handle: string; savedAt: number }
+  | { ok: false; intent: string; error: string };
+
+const DEVICES = [
+  { id: "desktop", icon: Monitor, label: "Desktop", width: "100%" },
+  { id: "tablet", icon: Tablet, label: "Tablet", width: "768px" },
+  { id: "mobile", icon: Smartphone, label: "Mobile", width: "390px" },
+] as const;
+type Device = (typeof DEVICES)[number]["id"];
+
+const DND_TYPE = "application/x-pagenest";
+const serialize = (s: Snap) => JSON.stringify(s);
+
+// ----- undo history -----
+
+interface History {
+  present: Snap;
+  past: Snap[];
+  future: Snap[];
+  /** What the server has; `present` differs from it when there are unsaved edits. */
+  saved: Snap;
+  lastKey: string;
+  lastAt: number;
+}
+
+type HistoryAction =
+  | { type: "commit"; update: (s: Snap) => Snap; key?: string; at: number }
+  | { type: "undo" }
+  | { type: "redo" }
+  | { type: "discard" }
+  | { type: "saved"; snap: Snap; handle: string };
+
+const initialHistory = (s: Snap): History => ({ present: s, past: [], future: [], saved: s, lastKey: "", lastAt: 0 });
+
+export function historyReducer(h: History, a: HistoryAction): History {
+  switch (a.type) {
+    case "commit": {
+      const next = a.update(h.present);
+      if (next === h.present) return h;
+      // Typing into one field becomes a single undo step.
+      const coalesce = !!a.key && a.key === h.lastKey && a.at - h.lastAt < 1500;
+      return {
+        ...h,
+        present: next,
+        past: coalesce ? h.past : [...h.past, h.present].slice(-150),
+        future: [],
+        lastKey: a.key ?? "",
+        lastAt: a.at,
+      };
+    }
+    case "undo": {
+      const prev = h.past[h.past.length - 1];
+      if (!prev) return h;
+      return { ...h, present: prev, past: h.past.slice(0, -1), future: [...h.future, h.present], lastKey: "" };
+    }
+    case "redo": {
+      const next = h.future[h.future.length - 1];
+      if (!next) return h;
+      return { ...h, present: next, past: [...h.past, h.present], future: h.future.slice(0, -1), lastKey: "" };
+    }
+    case "discard":
+      return initialHistory(h.saved);
+    case "saved": {
+      // Shopify may have generated or adjusted the URL handle.
+      const saved = { ...a.snap, handle: a.handle };
+      const presentMatches = serialize({ ...h.present, handle: a.handle }) === serialize(saved);
+      return { ...h, saved, present: presentMatches ? saved : h.present };
+    }
+  }
+}
+
+export function Editor({
+  initialDoc,
+  initialTitle,
+  initialHandle,
+  initialData,
+  initialMeta,
+  shopUrl,
+  shopName,
+  loadWarning,
+}: {
+  initialDoc: PageDoc;
+  initialTitle: string;
+  initialHandle: string;
+  initialData: ResolvedData;
+  initialMeta: PageMeta;
+  shopUrl: string;
+  shopName: string;
+  loadWarning: string | null;
+}) {
+  const shopify = useAppBridge();
+  const fetcher = useFetcher<ActionResult>();
+
+  // ----- document state + undo history -----
+  const [hist, dispatch] = useReducer(historyReducer, undefined, () =>
+    initialHistory({ doc: initialDoc, title: initialTitle, handle: initialHandle }),
+  );
+  const pendingSave = useRef<Snap | null>(null);
+
+  const commit = useCallback(
+    (update: (s: Snap) => Snap, key?: string) => dispatch({ type: "commit", update, key, at: Date.now() }),
+    [],
+  );
+  const undo = useCallback(() => dispatch({ type: "undo" }), []);
+  const redo = useCallback(() => dispatch({ type: "redo" }), []);
+
+  const snap = hist.present;
+  const { doc, title, handle } = snap;
+  const dirty = useMemo(() => serialize(snap) !== serialize(hist.saved), [snap, hist.saved]);
+
+  const setBlocks = useCallback(
+    (fn: (blocks: Block[]) => Block[], key?: string) =>
+      commit((s) => ({ ...s, doc: { ...s.doc, blocks: fn(s.doc.blocks) } }), key),
+    [commit],
+  );
+
+  // ----- selection + UI state -----
+  const [selectedId, setSelectedId] = useState<string | null>(initialDoc.blocks[0]?.id ?? null);
+  const selected = doc.blocks.find((b) => b.id === selectedId) ?? null;
+  const [inspectorTab, setInspectorTab] = useState<"content" | "style" | "page">(selected ? "content" : "page");
+  const [libraryTab, setLibraryTab] = useState<"add" | "layers">("add");
+  const [query, setQuery] = useState("");
+  const [device, setDevice] = useState<Device>("desktop");
+  const [preview, setPreview] = useState(false);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  // Publish status comes from the loader, which React Router re-runs after every save/publish.
+  const meta = initialMeta;
+  const [data, setData] = useState<ResolvedData>(initialData);
+
+  const select = (id: string | null) => {
+    setSelectedId(id);
+    if (id && inspectorTab === "page") setInspectorTab("content");
+    if (!id) setInspectorTab("page");
+  };
+
+  // ----- block operations -----
+  const insertBlock = (type: BlockType, index?: number) => {
+    const block = createBlock(type);
+    setBlocks((bs) => {
+      const at = index ?? (selectedId ? bs.findIndex((b) => b.id === selectedId) + 1 : bs.length);
+      const a = [...bs];
+      a.splice(at <= 0 && index === undefined ? bs.length : at, 0, block);
+      return a;
+    });
+    select(block.id);
+    requestAnimationFrame(() =>
+      document.getElementById(`pn-block-${block.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+    );
+  };
+
+  const moveBlock = (id: string, to: number) =>
+    setBlocks((bs) => {
+      const from = bs.findIndex((b) => b.id === id);
+      if (from < 0) return bs;
+      const target = to > from ? to - 1 : to;
+      if (target === from || target < 0 || target >= bs.length) return bs;
+      const a = [...bs];
+      const [x] = a.splice(from, 1);
+      a.splice(target, 0, x);
+      return a;
+    });
+
+  const duplicateBlock = (id: string) => {
+    const src = doc.blocks.find((b) => b.id === id);
+    if (!src) return;
+    const copy = cloneBlock(src);
+    setBlocks((bs) => {
+      const a = [...bs];
+      a.splice(bs.findIndex((b) => b.id === id) + 1, 0, copy);
+      return a;
+    });
+    select(copy.id);
+  };
+
+  const deleteBlock = (id: string) => {
+    const idx = doc.blocks.findIndex((b) => b.id === id);
+    setBlocks((bs) => bs.filter((b) => b.id !== id));
+    if (selectedId === id) {
+      const rest = doc.blocks.filter((b) => b.id !== id);
+      select(rest[Math.min(idx, rest.length - 1)]?.id ?? null);
+    }
+  };
+
+  const updateProps = (id: string, patch: Props, key?: string) =>
+    setBlocks((bs) => bs.map((b) => (b.id === id ? { ...b, props: { ...b.props, ...patch } } : b)), key);
+
+  const updateStyle = (id: string, patch: Partial<BlockStyle>, key?: string) =>
+    setBlocks((bs) => bs.map((b) => (b.id === id ? { ...b, style: { ...b.style, ...patch } } : b)), key);
+
+  // ----- live product data -----
+  const resolve = useCallback((ids: string[]) => {
+    fetch("/app/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<ResolvedData>) : null))
+      .then((more) => {
+        if (!more) return;
+        setData((d) => ({
+          products: { ...d.products, ...more.products },
+          collections: { ...d.collections, ...more.collections },
+        }));
+      })
+      .catch((err) => console.error("PageNest: loading products failed", err));
+  }, []);
+
+  // Fetch anything referenced but not loaded yet (after picking, undo, …).
+  const refs = useMemo(() => collectRefs(doc), [doc]);
+  const missingKey = [
+    ...refs.productIds.filter((id) => !data.products[id]),
+    ...refs.collectionIds.filter((id) => !data.collections[id]),
+  ].join(",");
+  useEffect(() => {
+    if (missingKey) resolve(missingKey.split(","));
+  }, [missingKey, resolve]);
+
+  const api: PickerApi = useMemo(
+    () => ({
+      async pickProducts(current) {
+        const picked = await shopify.resourcePicker({
+          type: "product",
+          multiple: 24,
+          selectionIds: current.map((id) => ({ id })),
+          filter: { variants: false, draft: false, archived: false },
+        });
+        return picked ? picked.map((p) => p.id) : null;
+      },
+      async pickCollection(current) {
+        const picked = await shopify.resourcePicker({
+          type: "collection",
+          action: "select",
+          selectionIds: current ? [{ id: current }] : [],
+        });
+        return picked?.[0]?.id ?? null;
+      },
+      async upload(file, alt) {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("alt", alt);
+        const res = await fetch("/app/upload", { method: "POST", body: form });
+        const json = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!res.ok || !json.url) throw new Error(json.error || "Upload failed");
+        return json.url;
+      },
+    }),
+    [shopify],
+  );
+
+  // ----- save / publish -----
+  const busyIntent = fetcher.state !== "idle" ? (fetcher.json as { intent?: string } | undefined)?.intent : undefined;
+
+  const submit = (intent: "save" | "publish" | "unpublish") => {
+    const current = snap;
+    if (!current.title.trim()) {
+      shopify.toast.show("Give the page a title first", { isError: true });
+      setInspectorTab("page");
+      return;
+    }
+    pendingSave.current = current;
+    fetcher.submit(
+      {
+        intent,
+        title: current.title.trim(),
+        handle: toHandle(current.handle),
+        content: JSON.stringify(current.doc),
+      },
+      { method: "post", encType: "application/json" },
+    );
+  };
+
+  useEffect(() => {
+    const r = fetcher.data;
+    if (!r || fetcher.state !== "idle") return;
+    if (!r.ok) {
+      shopify.toast.show(r.error, { isError: true, duration: 6000 });
+      return;
+    }
+    if (pendingSave.current) {
+      dispatch({ type: "saved", snap: pendingSave.current, handle: r.handle });
+      pendingSave.current = null;
+    }
+    shopify.toast.show(
+      r.intent === "publish" ? "Published to your store" : r.intent === "unpublish" ? "Page hidden from your store" : "Page saved",
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetcher.data, fetcher.state]);
+
+  const discard = () => dispatch({ type: "discard" });
+
+  // ----- keyboard shortcuts -----
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const onKeyDown = (e: KeyboardEvent) => {
+    const mod = e.metaKey || e.ctrlKey;
+    const target = e.target as HTMLElement;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable;
+    if (mod && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (dirty) submit("save");
+    } else if (mod && e.key.toLowerCase() === "z" && !typing) {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    } else if (mod && e.key.toLowerCase() === "y" && !typing) {
+      e.preventDefault();
+      redo();
+    } else if (mod && e.key.toLowerCase() === "d" && !typing && selectedId) {
+      e.preventDefault();
+      duplicateBlock(selectedId);
+    } else if ((e.key === "Delete" || e.key === "Backspace") && !typing && selectedId) {
+      e.preventDefault();
+      deleteBlock(selectedId);
+    } else if (e.key === "Escape") {
+      if (preview) setPreview(false);
+      else if (!typing) select(null);
+    }
+  };
+  useEffect(() => {
+    keyRef.current = onKeyDown;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ----- drag and drop -----
+  const onDragStartNew = (e: DragEvent, type: BlockType) => {
+    e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "new", type }));
+    e.dataTransfer.effectAllowed = "copy";
+  };
+  const onDragStartMove = (e: DragEvent, id: string) => {
+    e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "move", id }));
+    e.dataTransfer.effectAllowed = "move";
+    const el = document.getElementById(`pn-block-${id}`);
+    if (el) e.dataTransfer.setDragImage(el, 24, 24);
+  };
+  const onBlockDragOver = (e: DragEvent, index: number) => {
+    if (!e.dataTransfer.types.includes(DND_TYPE)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = e.clientY < rect.top + rect.height / 2 ? index : index + 1;
+    if (at !== dropIndex) setDropIndex(at);
+  };
+  const onDrop = (e: DragEvent) => {
+    const raw = e.dataTransfer.getData(DND_TYPE);
+    const at = dropIndex ?? doc.blocks.length;
+    setDropIndex(null);
+    if (!raw) return;
+    e.preventDefault();
+    const payload = JSON.parse(raw) as { kind: "new"; type: BlockType } | { kind: "move"; id: string };
+    if (payload.kind === "new" && payload.type in BLOCK_MAP) insertBlock(payload.type, at);
+    else if (payload.kind === "move") moveBlock(payload.id, at);
+  };
+
+  // ----- derived UI -----
+  const filteredGroups = GROUPS.map((g) => ({
+    group: g,
+    items: BLOCKS.filter((b) => b.group === g && b.label.toLowerCase().includes(query.trim().toLowerCase())),
+  })).filter((g) => g.items.length);
+
+  const status = !meta.isPublished
+    ? { label: meta.shopifyPageId ? "Hidden" : "Draft", tone: "neutral" }
+    : meta.hasChanges || dirty
+      ? { label: "Unpublished changes", tone: "warning" }
+      : { label: "Published", tone: "success" };
+
+  const liveUrl = meta.isPublished && handle ? `${shopUrl}/pages/${handle}` : null;
+  const deviceWidth = DEVICES.find((d) => d.id === device)!.width;
+
+  return (
+    <div className={`pn-editor${preview ? " is-preview" : ""}`}>
+      <TitleBar title={title || "Untitled page"}>
+        <a variant="breadcrumb" href="/app">
+          Pages
+        </a>
+        {liveUrl && (
+          <a href={liveUrl} target="_blank" rel="noreferrer">
+            View on store
+          </a>
+        )}
+      </TitleBar>
+      <SaveBar id="pagenest-save-bar" open={dirty}>
+        <button variant="primary" onClick={() => submit("save")} {...(busyIntent === "save" ? { loading: "" } : {})}>
+          Save
+        </button>
+        <button onClick={discard}>Discard</button>
+      </SaveBar>
+
+      {/* ---------- toolbar ---------- */}
+      <header className="pn-toolbar">
+        <div className="pn-toolbar-left">
+          <span className="pn-brandmark" aria-hidden="true">✦</span>
+          <button type="button" className="pn-page-name" onClick={() => select(null)} title="Page settings">
+            {title || "Untitled page"}
+          </button>
+          <span className={`pn-status pn-status-${status.tone}`}>{status.label}</span>
+        </div>
+        <div className="pn-devices" role="radiogroup" aria-label="Preview size">
+          {DEVICES.map((d) => (
+            <button
+              type="button"
+              key={d.id}
+              role="radio"
+              aria-checked={device === d.id}
+              className={device === d.id ? "on" : ""}
+              onClick={() => setDevice(d.id)}
+              title={d.label}
+            >
+              <d.icon size={17} />
+            </button>
+          ))}
+        </div>
+        <div className="pn-toolbar-right">
+          <button type="button" className="pn-icon-btn" title="Undo (Ctrl+Z)" disabled={!hist.past.length} onClick={undo}>
+            <Undo2 size={17} />
+          </button>
+          <button type="button" className="pn-icon-btn" title="Redo (Ctrl+Shift+Z)" disabled={!hist.future.length} onClick={redo}>
+            <Redo2 size={17} />
+          </button>
+          <button type="button" className="pn-btn" onClick={() => setPreview((p) => !p)}>
+            {preview ? <X size={16} /> : <Eye size={16} />} {preview ? "Exit preview" : "Preview"}
+          </button>
+          {meta.isPublished && (
+            <button type="button" className="pn-btn" disabled={!!busyIntent} onClick={() => submit("unpublish")}>
+              {busyIntent === "unpublish" && <Loader2 size={15} className="pn-spin" />}
+              Unpublish
+            </button>
+          )}
+          <button
+            type="button"
+            className="pn-btn pn-btn-primary"
+            disabled={!!busyIntent || (meta.isPublished && !meta.hasChanges && !dirty)}
+            onClick={() => submit("publish")}
+          >
+            {busyIntent === "publish" && <Loader2 size={15} className="pn-spin" />}
+            {meta.isPublished ? (meta.hasChanges || dirty ? "Publish changes" : "Published") : "Publish"}
+          </button>
+        </div>
+      </header>
+
+      {/* ---------- library ---------- */}
+      <aside className="pn-library" aria-label="Elements">
+        <div className="pn-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={libraryTab === "add"} className={libraryTab === "add" ? "on" : ""} onClick={() => setLibraryTab("add")}>
+            <PanelsTopLeft size={15} /> Elements
+          </button>
+          <button type="button" role="tab" aria-selected={libraryTab === "layers"} className={libraryTab === "layers" ? "on" : ""} onClick={() => setLibraryTab("layers")}>
+            <Layers size={15} /> Layers <span className="pn-count">{doc.blocks.length}</span>
+          </button>
+        </div>
+        {libraryTab === "add" ? (
+          <div className="pn-panel-body">
+            <label className="pn-search">
+              <Search size={15} />
+              <input placeholder="Search elements…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search elements" />
+            </label>
+            {filteredGroups.map(({ group, items }) => (
+              <div className="pn-group" key={group}>
+                <h4>{group}</h4>
+                <div className="pn-tiles">
+                  {items.map((b) => {
+                    const Icon = BLOCK_ICONS[b.type];
+                    return (
+                      <button
+                        type="button"
+                        className="pn-tile"
+                        key={b.type}
+                        draggable
+                        onDragStart={(e) => onDragStartNew(e, b.type)}
+                        onDragEnd={() => setDropIndex(null)}
+                        onClick={() => insertBlock(b.type)}
+                        title={`Add ${b.label} (or drag onto the page)`}
+                      >
+                        <Icon size={20} />
+                        <span>{b.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            {!filteredGroups.length && <p className="pn-note">No elements match “{query}”.</p>}
+            <div className="pn-help">
+              <b>Tip</b>
+              <p>Click an element to add it below the selected section, or drag it to any spot on the page.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="pn-panel-body">
+            {doc.blocks.length === 0 && <p className="pn-note">Your page is empty. Add elements from the Elements tab.</p>}
+            <ol className="pn-layers">
+              {doc.blocks.map((b, i) => {
+                const Icon = BLOCK_ICONS[b.type];
+                return (
+                  <li
+                    key={b.id}
+                    className={`${b.id === selectedId ? "on" : ""}${dropIndex === i ? " drop-before" : ""}${dropIndex === i + 1 && i === doc.blocks.length - 1 ? " drop-after" : ""}`}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "move", id: b.id }));
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragOver={(e) => onBlockDragOver(e, i)}
+                    onDrop={onDrop}
+                    onDragEnd={() => setDropIndex(null)}
+                  >
+                    <GripVertical size={14} className="pn-grip" />
+                    <button type="button" className="pn-layer-name" onClick={() => select(b.id)}>
+                      <Icon size={15} />
+                      <span>{layerName(b)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pn-icon-btn"
+                      title={b.style.hidden ? "Show on storefront" : "Hide on storefront"}
+                      onClick={() => updateStyle(b.id, { hidden: !b.style.hidden })}
+                    >
+                      {b.style.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
+      </aside>
+
+      {/* ---------- canvas ---------- */}
+      {/* Clicking empty canvas space deselects; keyboard users use Escape or the Layers panel. */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
+      <main className="pn-workspace" onClick={() => !preview && select(null)}>
+        {loadWarning && <div className="pn-warning">{loadWarning}</div>}
+        <div className="pn-canvas-frame" style={{ width: deviceWidth }}>
+          <div className="pn-store-chrome" aria-hidden="true">
+            <span className="pn-dots">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="pn-url">{shopUrl.replace(/^https?:\/\//, "")}/pages/{handle || toHandle(title) || "…"}</span>
+          </div>
+          <div className="pn-store-header" aria-hidden="true">
+            <b>{shopName}</b>
+            <span>Your theme&apos;s header and footer appear here</span>
+          </div>
+          <div
+            className="pn-canvas"
+            onClickCapture={(e) => {
+              // Links and buttons inside the page shouldn't navigate while editing.
+              const t = e.target as HTMLElement;
+              if (t.closest(".pn-canvas a, .pn-canvas button[type=submit]") && !t.closest(".pn-block-tools")) e.preventDefault();
+            }}
+            onSubmitCapture={(e) => e.preventDefault()}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes(DND_TYPE)) return;
+              e.preventDefault();
+              if (!doc.blocks.length) setDropIndex(0);
+            }}
+            onDragLeave={(e) => {
+              if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDropIndex(null);
+            }}
+            onDrop={onDrop}
+          >
+            {doc.blocks.length === 0 && (
+              <div className={`pn-empty${dropIndex === 0 ? " drop" : ""}`}>
+                <PanelsTopLeft size={28} />
+                <b>Start building your page</b>
+                <span>Drag elements here, or click one in the Elements panel.</span>
+                <div className="pn-empty-quick">
+                  {(["hero", "products", "imageText", "faq"] as BlockType[]).map((t) => (
+                    <button
+                      type="button"
+                      key={t}
+                      className="pn-btn pn-btn-small"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        insertBlock(t);
+                      }}
+                    >
+                      + {BLOCK_MAP[t].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {doc.blocks.map((b, i) => (
+              // Sections are selected by clicking on the canvas; the Layers panel is the keyboard path.
+              // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+              <div
+                key={b.id}
+                id={`pn-block-${b.id}`}
+                className={`pn-block${b.id === selectedId && !preview ? " selected" : ""}${dropIndex === i ? " drop-before" : ""}${dropIndex === i + 1 && i === doc.blocks.length - 1 ? " drop-after" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!preview) select(b.id);
+                }}
+                onDragOver={(e) => onBlockDragOver(e, i)}
+                onDrop={onDrop}
+              >
+                {!preview && (
+                  // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+                  <div className="pn-block-tools" onClick={(e) => e.stopPropagation()}>
+                    <span
+                      className="pn-drag"
+                      draggable
+                      onDragStart={(e) => onDragStartMove(e, b.id)}
+                      onDragEnd={() => setDropIndex(null)}
+                      title="Drag to reorder"
+                    >
+                      <GripVertical size={13} /> {BLOCK_MAP[b.type].label}
+                      {b.style.hidden && " · hidden"}
+                    </span>
+                    <span className="pn-block-actions">
+                      <button type="button" title="Move up" disabled={i === 0} onClick={() => moveBlock(b.id, i - 1)}>
+                        <ArrowUp size={13} />
+                      </button>
+                      <button type="button" title="Move down" disabled={i === doc.blocks.length - 1} onClick={() => moveBlock(b.id, i + 2)}>
+                        <ArrowDown size={13} />
+                      </button>
+                      <button type="button" title="Duplicate (Ctrl+D)" onClick={() => duplicateBlock(b.id)}>
+                        <Copy size={13} />
+                      </button>
+                      <button type="button" title="Delete (Del)" onClick={() => deleteBlock(b.id)}>
+                        <Trash2 size={13} />
+                      </button>
+                    </span>
+                  </div>
+                )}
+                <BlockView block={b} accent={doc.accent} data={data} mode={preview ? "live" : "editor"} />
+              </div>
+            ))}
+          </div>
+        </div>
+        {liveUrl && !dirty && !meta.hasChanges && (
+          <a className="pn-live-link" href={liveUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+            <ExternalLink size={13} /> {liveUrl.replace(/^https?:\/\//, "")}
+          </a>
+        )}
+      </main>
+
+      {/* ---------- inspector ---------- */}
+      <aside className="pn-inspector" aria-label="Settings">
+        <div className="pn-tabs" role="tablist">
+          {selected && (
+            <>
+              <button type="button" role="tab" aria-selected={inspectorTab === "content"} className={inspectorTab === "content" ? "on" : ""} onClick={() => setInspectorTab("content")}>
+                Content
+              </button>
+              <button type="button" role="tab" aria-selected={inspectorTab === "style"} className={inspectorTab === "style" ? "on" : ""} onClick={() => setInspectorTab("style")}>
+                Style
+              </button>
+            </>
+          )}
+          <button type="button" role="tab" aria-selected={inspectorTab === "page" || !selected} className={inspectorTab === "page" || !selected ? "on" : ""} onClick={() => setInspectorTab("page")}>
+            Page
+          </button>
+        </div>
+        <div className="pn-panel-body">
+          {selected && inspectorTab !== "page" ? (
+            <>
+              <div className="pn-inspect-head">
+                {(() => {
+                  const Icon = BLOCK_ICONS[selected.type];
+                  return <Icon size={16} />;
+                })()}
+                <b>{BLOCK_MAP[selected.type].label}</b>
+                <button type="button" className="pn-icon-btn" title="Close" onClick={() => select(null)}>
+                  <X size={15} />
+                </button>
+              </div>
+              {inspectorTab === "content" ? (
+                <ContentPanel block={selected} data={data} api={api} onProps={(patch, key) => updateProps(selected.id, patch, key)} />
+              ) : (
+                <StylePanel block={selected} onStyle={(patch, key) => updateStyle(selected.id, patch, key)} />
+              )}
+              <div className="pn-inspect-actions">
+                <button type="button" className="pn-btn" onClick={() => duplicateBlock(selected.id)}>
+                  <Copy size={15} /> Duplicate
+                </button>
+                <button type="button" className="pn-btn pn-danger" onClick={() => deleteBlock(selected.id)}>
+                  <Trash2 size={15} /> Delete
+                </button>
+              </div>
+            </>
+          ) : (
+            <PagePanel
+              title={title}
+              handle={handle}
+              doc={doc}
+              shopUrl={shopUrl}
+              onTitle={(v) => commit((s) => ({ ...s, title: v }), "title")}
+              onHandle={(v) => commit((s) => ({ ...s, handle: v.toLowerCase().replace(/[^a-z0-9-]/g, "-") }), "handle")}
+              onDoc={(patch, key) => commit((s) => ({ ...s, doc: { ...s.doc, ...patch } }), key)}
+            />
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function layerName(b: Block): string {
+  const p = b.props;
+  const text = [p.heading, p.text, p.label, p.title].find((v) => typeof v === "string" && v.trim()) as string | undefined;
+  const label = BLOCK_MAP[b.type].label;
+  return text ? `${label} · ${text.slice(0, 28)}` : label;
+}

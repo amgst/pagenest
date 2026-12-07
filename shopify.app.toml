@@ -1,0 +1,40 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+# Run `npm run config:link` once to create/link the app in your Partner Dashboard (fills client_id).
+
+client_id = ""
+name = "PageNest"
+application_url = "https://example.com/app"
+embedded = true
+
+[access_scopes]
+# read_products:            product & collection blocks, product webhooks
+# write_online_store_pages: publish pages to the Online Store
+# write_files:              image uploads from the editor (Content › Files)
+scopes = "read_products,write_online_store_pages,write_files"
+
+[auth]
+redirect_urls = [ "https://example.com/auth/callback" ]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  # Keep product sections on published pages in sync with the catalog.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/catalog"
+  topics = [ "products/update", "products/delete", "collections/update", "collections/delete" ]
+
+  # Mandatory privacy compliance topics for App Store apps
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/compliance"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+[build]
+automatically_update_urls_on_dev = true

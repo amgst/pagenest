@@ -10,3 +10,5 @@ node_modules
 .shopify/*
 .shopify.lock
 /.react-router/
+/.test-build
+.eslintcache

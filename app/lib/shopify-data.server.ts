@@ -6,6 +6,7 @@ import { collectRefs, type PageDoc } from "../editor/schema";
 export type Admin = Pick<AdminApiContext, "graphql">;
 
 /** Run an Admin GraphQL operation and return `data`, throwing on top-level errors. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- GraphQL results are typed at call sites
 export async function gql<T = any>(admin: Admin, query: string, variables?: Record<string, unknown>): Promise<T> {
   const res = await admin.graphql(query, variables ? { variables } : undefined);
   const json = (await res.json()) as { data?: T; errors?: unknown };
@@ -51,6 +52,10 @@ interface RawProduct {
   variants: { nodes: { legacyResourceId: string; availableForSale: boolean }[] };
 }
 
+type RawNode =
+  | ({ __typename: "Product" } & RawProduct)
+  | { __typename: "Collection"; id: string; title: string; handle: string; products: { nodes: RawProduct[] } };
+
 function toCard(p: RawProduct): ProductCard {
   const img = p.featuredMedia?.preview?.image;
   const variant = p.variants.nodes[0];
@@ -76,7 +81,7 @@ export async function resolveIds(admin: Admin, ids: string[]): Promise<ResolvedD
   const out: ResolvedData = { products: {}, collections: {} };
   const clean = [...new Set(ids.filter((id) => GID.test(id)))];
   for (let i = 0; i < clean.length; i += 50) {
-    const data = await gql<{ nodes: any[] }>(admin, RESOLVE_QUERY, { ids: clean.slice(i, i + 50) });
+    const data = await gql<{ nodes: (RawNode | null)[] }>(admin, RESOLVE_QUERY, { ids: clean.slice(i, i + 50) });
     for (const node of data.nodes) {
       if (!node) continue;
       if (node.__typename === "Product") {

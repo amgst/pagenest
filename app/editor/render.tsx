@@ -55,6 +55,11 @@ const WIDTHS = { narrow: 680, normal: 1120, full: 99999 } as const;
 const PLACEHOLDER_ART =
   "radial-gradient(circle at 72% 30%, #edb7a8 0 18%, transparent 18.5%), linear-gradient(135deg, #f6d8cf, #f9eee7 55%, #d9dfce)";
 
+/** Ask Shopify's CDN for a resized image. */
+export function sizedImage(url: string, width: number): string {
+  return `${url}${url.includes("?") ? "&" : "?"}width=${width}`;
+}
+
 export function formatMoney(amount: string, currency: string): string {
   const n = Number(amount);
   if (!Number.isFinite(n)) return amount;
@@ -128,7 +133,8 @@ function H({ level = "h2", size = "l", children }: { level?: string; size?: stri
   return (
     <Tag
       style={{
-        fontSize: `clamp(${Math.round(px * 0.72)}px, 4vw, ${px}px)`,
+        // cqi tracks the editor canvas width; on the storefront (no container) it falls back to the viewport.
+        fontSize: `clamp(${Math.round(px * 0.7)}px, ${(px / 11).toFixed(2)}cqi, ${px}px)`,
         lineHeight: 1.15,
         margin: "0 0 12px",
         color: "inherit",
@@ -275,7 +281,7 @@ function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCar
       <a href={url} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
         {p.image ? (
           <img
-            src={`${p.image.url}${p.image.url.includes("?") ? "&" : "?"}width=600`}
+            src={sizedImage(p.image.url, 600)}
             alt={p.image.alt || p.title}
             loading="lazy"
             style={{
