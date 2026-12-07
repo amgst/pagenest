@@ -37,6 +37,8 @@ model Page {
   title           String
   // JSON-encoded PageDoc (see app/editor/schema.ts)
   content         String
+  // The content that is live on the storefront (used to refresh product data without publishing drafts).
+  publishedContent String?
   // Space-separated product/collection GIDs the page shows, so product webhooks can find it.
   refs            String    @default("")
   // Shopify Online Store page this is published to.

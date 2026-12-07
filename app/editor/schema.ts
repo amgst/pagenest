@@ -25,6 +25,9 @@ export interface Block {
 export interface PageDoc {
   version: 1;
   accent: string;
+  /** Search engine title and description; empty means Shopify's defaults. */
+  seoTitle: string;
+  seoDescription: string;
   blocks: Block[];
 }
 
@@ -453,6 +456,8 @@ export function parseDoc(json: string | null | undefined): PageDoc {
   return {
     version: 1,
     accent: isHexColor(obj.accent) ? obj.accent : DEFAULT_ACCENT,
+    seoTitle: str(obj.seoTitle),
+    seoDescription: str(obj.seoDescription),
     blocks: blocks
       .filter((b): b is Block => !!b && typeof b === "object" && (b as Block).type in BLOCK_MAP)
       .map((b) => ({
@@ -462,6 +467,21 @@ export function parseDoc(json: string | null | undefined): PageDoc {
         style: { ...DEFAULT_STYLE, ...BLOCK_MAP[b.type].style, ...(b.style || {}) },
       })),
   };
+}
+
+export function newDoc(blocks: Block[] = []): PageDoc {
+  return { version: 1, accent: DEFAULT_ACCENT, seoTitle: "", seoDescription: "", blocks };
+}
+
+/** Turn a title into a URL handle the way Shopify does (lowercase, dashes). */
+export function toHandle(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
 }
 
 export function isHexColor(v: unknown): v is string {
