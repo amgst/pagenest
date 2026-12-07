@@ -2,11 +2,13 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// SQLite for local development. For production switch provider to "postgresql"
-// and point DATABASE_URL at a hosted database (see README).
+// Postgres on Neon (https://neon.tech).
+// DATABASE_URL: Neon's *pooled* connection string (host contains "-pooler"), used by the app.
+// DIRECT_URL:   Neon's direct connection string, used by `prisma migrate`.
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // Shopify OAuth sessions (managed by @shopify/shopify-app-session-storage-prisma)

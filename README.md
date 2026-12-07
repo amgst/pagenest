@@ -15,7 +15,7 @@ An embedded Shopify app for building landing, about, FAQ and sale pages with a v
 
 ## Stack
 
-React Router 7 · `@shopify/shopify-app-react-router` · Polaris web components + App Bridge · Prisma (SQLite locally) · Admin GraphQL `2026-10`.
+React Router 7 · `@shopify/shopify-app-react-router` · Polaris web components + App Bridge · Prisma + Neon Postgres · Admin GraphQL `2026-10`.
 
 | Path | What |
 | --- | --- |
@@ -32,13 +32,20 @@ React Router 7 · `@shopify/shopify-app-react-router` · Polaris web components 
 
 ## Run it
 
-Requirements: Node 20.19+ or 22.12+, the Shopify CLI, and a Partner account with a development store.
+Requirements: Node 20.19+ or 22.12+, the Shopify CLI, a Partner account with a development store, and a free [Neon](https://neon.tech) Postgres project.
+
+1. In Neon, create a project, open **Connect**, and copy two connection strings into `.env`:
+   - `DATABASE_URL`: the **pooled** string (host contains `-pooler`).
+   - `DIRECT_URL`: the **direct** string (same host without `-pooler`), used for migrations.
+2. Then:
 
 ```sh
 npm install
 npm run config:link   # create/link the app in your Partner Dashboard (fills client_id)
-npm run dev           # runs migrations, starts a tunnel, opens the app in your dev store
+npm run dev           # applies migrations to Neon, starts a tunnel, opens the app in your dev store
 ```
+
+Tip: create a separate Neon **branch** for local development so testing never touches production data.
 
 Scopes: `read_products`, `write_online_store_pages`, `write_files`.
 
@@ -51,8 +58,8 @@ npm run build
 
 ## Deploy
 
-1. Use a hosted database: in `prisma/schema.prisma` set `provider = "postgresql"`, set `DATABASE_URL`, and regenerate the migration (`prisma migrate dev`).
-2. Host the app (Vercel works out of the box through `vercel-build`; there is also a `Dockerfile`). Set `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL`, `SCOPES` and `DATABASE_URL`.
+1. Use your Neon production branch: set `DATABASE_URL` (pooled) and `DIRECT_URL` (direct) in your host's environment variables.
+2. Host the app (Vercel works out of the box through `vercel-build`; there is also a `Dockerfile`). Set `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL`, `SCOPES`, `DATABASE_URL` and `DIRECT_URL`. `vercel-build` runs `prisma migrate deploy` on every deploy.
 3. Update `application_url` and `redirect_urls` in `shopify.app.toml`, then run `npm run deploy`.
 
 ## Notes and limits
