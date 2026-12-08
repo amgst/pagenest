@@ -3,7 +3,7 @@
 
 client_id = ""
 name = "PageNest"
-application_url = "https://example.com/app"
+application_url = "https://page-next.wbify.com/app"
 embedded = true
 
 [access_scopes]
@@ -13,7 +13,7 @@ embedded = true
 scopes = "read_products,write_online_store_pages,write_files"
 
 [auth]
-redirect_urls = [ "https://example.com/auth/callback" ]
+redirect_urls = [ "https://page-next.wbify.com/auth/callback" ]
 
 [webhooks]
 api_version = "2026-10"
