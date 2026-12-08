@@ -7,8 +7,13 @@ import { PageView, type ResolvedData } from "../editor/render";
 import { findSampleTestimonial, parseDoc, SAMPLE_TESTIMONIAL_MESSAGE, type PageDoc } from "../editor/schema";
 import { gql, refsFor, resolveDoc, type Admin } from "./shopify-data.server";
 
+// Shown to anyone who opens the page in Shopify's own page editor, which can strip PageNest's
+// styles if the page is saved there.
+const EDIT_NOTE =
+  "<!-- Built with PageNest. To change this page, edit it in the PageNest app: edits made here are replaced the next time it is published. -->";
+
 export function renderBody(doc: PageDoc, data: ResolvedData): string {
-  return renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" />);
+  return EDIT_NOTE + renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" />);
 }
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");

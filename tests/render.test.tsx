@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PageView, type ResolvedData } from "../app/editor/render";
+import { pageCss } from "../app/editor/styles";
 import {
   collectRefs,
   asDateTime,
@@ -10,7 +11,10 @@ import {
   daysFromNow,
   findSampleTestimonial,
   newDoc,
+  normalizeStyle,
   parseDoc,
+  resolveResponsive,
+  setPropPath,
   safeHref,
   safeImageSrc,
   toHandle,
@@ -95,7 +99,8 @@ test("parseDoc tolerates garbage and unknown block types", () => {
   assert.equal(doc.accent, "#e94d59");
   assert.equal(doc.blocks.length, 1);
   assert.equal(doc.blocks[0].props.text, "hi");
-  assert.equal(doc.blocks[0].style.padY, 48);
+  assert.equal(doc.blocks[0].style.padTop, 48);
+  assert.equal(doc.blocks[0].style.padBottom, 48);
 });
 
 test("collectRefs finds products and collections once", () => {
@@ -192,7 +197,7 @@ test("columns show images only when set", () => {
   ]);
   assert.equal((html.match(/<img /g) ?? []).length, 1);
   assert.match(html, /<h3[^>]*>One<\/h3>/);
-  assert.match(html, /Read →/);
+  assert.match(html, /Read<\/span> →/);
   assert.doesNotMatch(html, /Image placeholder/);
 });
 
@@ -229,4 +234,90 @@ test("every template builds a valid page and renders on the store", () => {
     assert.deepEqual(parseDoc(JSON.stringify(doc)).blocks.map((b) => b.type), doc.blocks.map((b) => b.type), t.id);
     assert.doesNotThrow(() => storeHtml(doc.blocks), t.id);
   }
+});
+
+test("styles from older pages are upgraded and bad values are cleaned", () => {
+  const old = normalizeStyle({ padY: 32, width: "full", bg: "#FFF1ED" });
+  assert.equal(old.padTop, 32);
+  assert.equal(old.padBottom, 32);
+  assert.equal(old.padX, 0, "full-width sections had no side padding");
+  assert.equal(old.bg, "#fff1ed");
+
+  const bad = normalizeStyle({
+    bg: "red;}</style><script>alert(1)</script>",
+    padTop: 99999,
+    headingFont: "Comic Sans",
+    anchor: "  My Section!! ",
+    shadow: "huge",
+    tablet: { padTop: "40", bogus: 1, align: "middle" },
+  });
+  assert.equal(bad.bg, "#ffffff");
+  assert.equal(bad.padTop, 400);
+  assert.equal(bad.headingFont, "");
+  assert.equal(bad.anchor, "my-section");
+  assert.equal(bad.shadow, "none");
+  assert.deepEqual(bad.tablet, { align: "left", padTop: 40 });
+});
+
+test("tablet and mobile inherit from the size above until overridden", () => {
+  const s = normalizeStyle({ padTop: 80, tablet: { padTop: 48 }, mobile: { align: "center" } });
+  assert.equal(resolveResponsive(s, "padTop", "desktop"), 80);
+  assert.equal(resolveResponsive(s, "padTop", "tablet"), 48);
+  assert.equal(resolveResponsive(s, "padTop", "mobile"), 48);
+  assert.equal(resolveResponsive(s, "align", "tablet"), "left");
+  assert.equal(resolveResponsive(s, "align", "mobile"), "center");
+});
+
+test("page stylesheet: media queries on the store, one device in the editor", () => {
+  const b = createBlock("heading");
+  b.style = normalizeStyle({
+    headingFont: "playfair",
+    headingSize: 56,
+    hideMobile: true,
+    tablet: { headingSize: 40 },
+    mobile: { padTop: 16, padX: 12 },
+  });
+  const doc = { ...newDoc([b]), bodyFont: "inter" };
+  const sel = `.pn-${b.id}`;
+
+  const live = pageCss(doc, "live");
+  assert.match(live, /^@import url\("https:\/\/fonts\.googleapis\.com\/css2\?family=Inter[^"]*&family=Playfair\+Display/);
+  assert.ok(live.includes(`${sel} :is(h1,h2,h3,h4){font-family:'Playfair Display', serif!important}`));
+  assert.ok(live.includes(`${sel} .pn-h{font-size:56px!important}`));
+  assert.ok(live.includes(`@media (max-width:1024px){${sel} .pn-h{font-size:40px!important}}`));
+  assert.ok(live.includes(`@media (max-width:767px){${sel}{padding-top:16px!important}${sel}>.pn-in{padding-left:12px!important;padding-right:12px!important}}`));
+  assert.ok(live.includes(`@media (max-width:767px){${sel}{display:none!important}}`));
+
+  const desktop = pageCss(doc, "desktop");
+  assert.doesNotMatch(desktop, /@media|40px|display:none/);
+  const mobile = pageCss(doc, "mobile");
+  assert.ok(mobile.includes(`${sel} .pn-h{font-size:40px!important}`), "mobile inherits tablet");
+  assert.ok(mobile.includes(`${sel}{padding-top:16px!important}`));
+  assert.doesNotMatch(mobile, /@media|display:none/, "hidden sections stay editable");
+
+  assert.equal(pageCss(newDoc([createBlock("text")]), "live"), "", "no stylesheet when nothing needs one");
+});
+
+test("published sections carry their class, anchor and styles; editor-only markers stay out", () => {
+  const b = createBlock("hero");
+  b.style = normalizeStyle({ anchor: "top", bgType: "gradient", bg: "#111111", bg2: "#222222", radius: 16, shadow: "soft" });
+  const doc = { ...newDoc([b]), fullWidth: false };
+  const live = renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" />);
+  assert.match(live, new RegExp(`<section id="top" class="pn-s pn-${b.id}"`));
+  assert.match(live, /background:linear-gradient\(135deg, #111111, #222222\)/);
+  assert.match(live, /border-radius:16px/);
+  assert.doesNotMatch(live, /data-pn-edit/);
+
+  const editor = renderToStaticMarkup(<PageView doc={doc} data={data} mode="editor" />);
+  assert.match(editor, /<h1 class="pn-h" data-pn-edit="heading"/);
+  assert.match(editor, /data-pn-edit="text" data-pn-multiline=""/);
+  assert.match(editor, /data-pn-edit="buttonLabel"/);
+});
+
+test("inline edits update the right prop", () => {
+  const props = { heading: "Old", items: [{ title: "A" }, { title: "B" }] };
+  assert.deepEqual(setPropPath(props, "heading", "New").heading, "New");
+  assert.deepEqual(setPropPath(props, "items.1.title", "Bee").items, [{ title: "A" }, { title: "Bee" }]);
+  assert.equal(setPropPath(props, "items.5.title", "x"), props, "missing item: unchanged");
+  assert.equal(setPropPath(props, "items.0.title.deep", "x"), props);
 });

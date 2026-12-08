@@ -5,6 +5,7 @@ import { SaveBar, TitleBar, useAppBridge } from "@shopify/app-bridge-react";
 import {
   ArrowDown,
   ArrowUp,
+  ClipboardPaste,
   Copy,
   ExternalLink,
   Eye,
@@ -13,7 +14,9 @@ import {
   Layers,
   Loader2,
   Monitor,
+  Paintbrush,
   PanelsTopLeft,
+  Pencil,
   Redo2,
   Search,
   Smartphone,
@@ -25,6 +28,7 @@ import {
 import { BLOCK_ICONS } from "./icons";
 import { ContentPanel, PagePanel, StylePanel, type PickerApi } from "./Inspector";
 import { BlockView, type ResolvedData } from "./render";
+import { pageCss } from "./styles";
 import {
   BLOCKS,
   BLOCK_MAP,
@@ -32,6 +36,8 @@ import {
   collectRefs,
   createBlock,
   GROUPS,
+  parseDoc,
+  setPropPath,
   toHandle,
   type Block,
   type BlockStyle,
@@ -179,6 +185,11 @@ export function Editor({
   const [device, setDevice] = useState<Device>("desktop");
   const [preview, setPreview] = useState(false);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; blockId: string } | null>(null);
+  const clipboard = useClipboard();
+  // Bumped after an inline edit so the section re-renders from state, dropping the edited DOM.
+  const [editNonce, setEditNonce] = useState<Record<string, number>>({});
+  const editing = useRef<{ el: HTMLElement; blockId: string; path: string; original: string; cancel: boolean } | null>(null);
   // Publish status comes from the loader, which React Router re-runs after every save/publish.
   const meta = initialMeta;
   const [data, setData] = useState<ResolvedData>(initialData);
@@ -242,6 +253,99 @@ export function Editor({
 
   const updateStyle = (id: string, patch: Partial<BlockStyle>, key?: string) =>
     setBlocks((bs) => bs.map((b) => (b.id === id ? { ...b, style: { ...b.style, ...patch } } : b)), key);
+
+  const copyBlock = (id: string) => {
+    const b = doc.blocks.find((x) => x.id === id);
+    if (!b) return;
+    clipboard.set({ block: b });
+    shopify.toast.show("Section copied");
+  };
+
+  const pasteBlock = (afterId: string | null) => {
+    const raw = clipboard.get().block;
+    // Through the parser, so a stale or hand-edited clipboard can't add an invalid section.
+    const parsed = raw ? parseDoc(JSON.stringify({ blocks: [raw] })).blocks[0] : undefined;
+    if (!parsed) return;
+    const copy = cloneBlock({ ...parsed, style: { ...parsed.style, anchor: "" } });
+    setBlocks((bs) => {
+      const at = afterId ? bs.findIndex((b) => b.id === afterId) + 1 : bs.length;
+      const a = [...bs];
+      a.splice(at <= 0 ? bs.length : at, 0, copy);
+      return a;
+    });
+    select(copy.id);
+  };
+
+  const copyStyle = (id: string) => {
+    const b = doc.blocks.find((x) => x.id === id);
+    if (!b) return;
+    clipboard.set({ style: b.style });
+    shopify.toast.show("Style copied");
+  };
+
+  const pasteStyle = (id: string) => {
+    const style = clipboard.get().style;
+    if (!style) return;
+    const target = doc.blocks.find((x) => x.id === id);
+    if (!target) return;
+    // Validated like a saved page; the anchor stays the target's own, as ids must be unique.
+    const clean = parseDoc(JSON.stringify({ blocks: [{ type: target.type, style }] })).blocks[0].style;
+    updateStyle(id, { ...clean, anchor: target.style.anchor });
+  };
+
+  // Inline text editing: click text in the selected section to type over it.
+  const startInlineEdit = (el: HTMLElement, blockId: string, x: number, y: number) => {
+    if (editing.current) return;
+    const path = el.dataset.pnEdit;
+    if (!path) return;
+    const cur = { el, blockId, path, original: el.innerText, cancel: false };
+    editing.current = cur;
+    try {
+      el.contentEditable = "plaintext-only";
+    } catch {
+      el.contentEditable = "true"; // browsers without plaintext-only
+    }
+    if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
+    el.classList.add("pn-editing");
+    el.focus();
+    const range = caretRangeAt(x, y);
+    if (range && el.contains(range.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+    const multiline = el.hasAttribute("data-pn-multiline");
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cur.cancel = true;
+        el.blur();
+      } else if (e.key === "Enter" && !multiline) {
+        e.preventDefault();
+        el.blur();
+      }
+    };
+    el.addEventListener("keydown", onKey);
+    el.addEventListener(
+      "blur",
+      () => {
+        el.removeEventListener("keydown", onKey);
+        editing.current = null;
+        // Read before leaving edit mode: typed line breaks are only preserved in innerText while
+        // the element is editable (browsers then render it as pre-wrap).
+        const raw = el.innerText.replace(/\u00a0/g, " ");
+        el.contentEditable = "false";
+        el.classList.remove("pn-editing");
+        const text = multiline ? raw.replace(/\n{3,}/g, "\n\n").trim() : raw.replace(/\s*\n\s*/g, " ").trim();
+        if (!cur.cancel && text !== cur.original.trim()) {
+          setBlocks((bs) => bs.map((b) => (b.id === blockId ? { ...b, props: setPropPath(b.props, path, text) } : b)));
+        }
+        setEditNonce((n) => ({ ...n, [blockId]: (n[blockId] ?? 0) + 1 }));
+      },
+      { once: true },
+    );
+  };
 
   // ----- live product data -----
   const resolve = useCallback((ids: string[]) => {
@@ -360,6 +464,12 @@ export function Editor({
     } else if (mod && e.key.toLowerCase() === "y" && !typing) {
       e.preventDefault();
       redo();
+    } else if (mod && e.key.toLowerCase() === "c" && !typing && selectedId && !window.getSelection()?.toString()) {
+      e.preventDefault();
+      copyBlock(selectedId);
+    } else if (mod && e.key.toLowerCase() === "v" && !typing && clipboard.get().block) {
+      e.preventDefault();
+      pasteBlock(selectedId);
     } else if (mod && e.key.toLowerCase() === "d" && !typing && selectedId) {
       e.preventDefault();
       duplicateBlock(selectedId);
@@ -367,7 +477,8 @@ export function Editor({
       e.preventDefault();
       deleteBlock(selectedId);
     } else if (e.key === "Escape") {
-      if (preview) setPreview(false);
+      if (menu) setMenu(null);
+      else if (preview) setPreview(false);
       else if (!typing) select(null);
     }
   };
@@ -379,6 +490,24 @@ export function Editor({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: Event) => {
+      if (e.type === "mousedown" && (e.target as HTMLElement).closest?.(".pn-context-menu")) return;
+      setMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
+    document.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("blur", close);
+      document.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
 
   // ----- drag and drop -----
   const onDragStartNew = (e: DragEvent, type: BlockType) => {
@@ -424,6 +553,9 @@ export function Editor({
 
   const liveUrl = meta.isPublished && handle ? `${shopUrl}/pages/${handle}` : null;
   const deviceWidth = DEVICES.find((d) => d.id === device)!.width;
+  const canvasCss = useMemo(() => pageCss(doc, device), [doc, device]);
+  const menuBlock = menu ? doc.blocks.find((b) => b.id === menu.blockId) ?? null : null;
+  const menuIndex = menuBlock ? doc.blocks.indexOf(menuBlock) : -1;
 
   return (
     <div className={`pn-editor${preview ? " is-preview" : ""}`}>
@@ -602,7 +734,7 @@ export function Editor({
             <span>Your theme&apos;s header and footer appear here</span>
           </div>
           <div
-            className="pn-canvas"
+            className="pn-canvas pn-root"
             onClickCapture={(e) => {
               // Links and buttons inside the page shouldn't navigate while editing.
               const t = e.target as HTMLElement;
@@ -619,6 +751,7 @@ export function Editor({
             }}
             onDrop={onDrop}
           >
+            {canvasCss && <style dangerouslySetInnerHTML={{ __html: canvasCss }} />}
             {doc.blocks.length === 0 && (
               <div className={`pn-empty${dropIndex === 0 ? " drop" : ""}`}>
                 <PanelsTopLeft size={28} />
@@ -650,7 +783,21 @@ export function Editor({
                 className={`pn-block${b.id === selectedId && !preview ? " selected" : ""}${dropIndex === i ? " drop-before" : ""}${dropIndex === i + 1 && i === doc.blocks.length - 1 ? " drop-after" : ""}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!preview) select(b.id);
+                  if (preview) return;
+                  const text = (e.target as HTMLElement).closest<HTMLElement>("[data-pn-edit]");
+                  if (text && b.id === selectedId) startInlineEdit(text, b.id, e.clientX, e.clientY);
+                  else if (!editing.current) select(b.id);
+                }}
+                onContextMenu={(e) => {
+                  if (preview || editing.current) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  select(b.id);
+                  setMenu({
+                    x: Math.min(e.clientX, window.innerWidth - 232),
+                    y: Math.min(e.clientY, window.innerHeight - 420),
+                    blockId: b.id,
+                  });
                 }}
                 onDragOver={(e) => onBlockDragOver(e, i)}
                 onDrop={onDrop}
@@ -684,7 +831,15 @@ export function Editor({
                     </span>
                   </div>
                 )}
-                <BlockView block={b} accent={doc.accent} data={data} mode={preview ? "live" : "editor"} scripts={false} />
+                <BlockView
+                  key={editNonce[b.id] ?? 0}
+                  block={b}
+                  accent={doc.accent}
+                  data={data}
+                  mode={preview ? "live" : "editor"}
+                  scripts={false}
+                  device={device}
+                />
               </div>
             ))}
           </div>
@@ -729,7 +884,13 @@ export function Editor({
               {inspectorTab === "content" ? (
                 <ContentPanel block={selected} data={data} api={api} onProps={(patch, key) => updateProps(selected.id, patch, key)} />
               ) : (
-                <StylePanel block={selected} onStyle={(patch, key) => updateStyle(selected.id, patch, key)} />
+                <StylePanel
+                  block={selected}
+                  device={device}
+                  onDevice={setDevice}
+                  api={api}
+                  onStyle={(patch, key) => updateStyle(selected.id, patch, key)}
+                />
               )}
               <div className="pn-inspect-actions">
                 <button type="button" className="pn-btn" onClick={() => duplicateBlock(selected.id)}>
@@ -753,8 +914,127 @@ export function Editor({
           )}
         </div>
       </aside>
+
+      {menu && menuBlock && (
+        <div className="pn-context-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+          <MenuItem icon={Pencil} label="Edit content" onClick={() => { setInspectorTab("content"); setMenu(null); }} />
+          <MenuItem icon={Paintbrush} label="Edit style" onClick={() => { setInspectorTab("style"); setMenu(null); }} />
+          <hr />
+          <MenuItem icon={Copy} label="Duplicate" hint="Ctrl+D" onClick={() => { duplicateBlock(menuBlock.id); setMenu(null); }} />
+          <MenuItem icon={Copy} label="Copy" hint="Ctrl+C" onClick={() => { copyBlock(menuBlock.id); setMenu(null); }} />
+          <MenuItem
+            icon={ClipboardPaste}
+            label="Paste below"
+            hint="Ctrl+V"
+            disabled={!clipboard.get().block}
+            onClick={() => { pasteBlock(menuBlock.id); setMenu(null); }}
+          />
+          <MenuItem icon={Paintbrush} label="Copy style" onClick={() => { copyStyle(menuBlock.id); setMenu(null); }} />
+          <MenuItem
+            icon={Paintbrush}
+            label="Paste style"
+            disabled={!clipboard.get().style}
+            onClick={() => { pasteStyle(menuBlock.id); setMenu(null); }}
+          />
+          <hr />
+          <MenuItem icon={ArrowUp} label="Move up" disabled={menuIndex === 0} onClick={() => { moveBlock(menuBlock.id, menuIndex - 1); setMenu(null); }} />
+          <MenuItem
+            icon={ArrowDown}
+            label="Move down"
+            disabled={menuIndex === doc.blocks.length - 1}
+            onClick={() => { moveBlock(menuBlock.id, menuIndex + 2); setMenu(null); }}
+          />
+          <MenuItem
+            icon={menuBlock.style.hidden ? Eye : EyeOff}
+            label={menuBlock.style.hidden ? "Show on store" : "Hide on store"}
+            onClick={() => { updateStyle(menuBlock.id, { hidden: !menuBlock.style.hidden }); setMenu(null); }}
+          />
+          <hr />
+          <MenuItem icon={Trash2} label="Delete" hint="Del" danger onClick={() => { deleteBlock(menuBlock.id); setMenu(null); }} />
+        </div>
+      )}
     </div>
   );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  hint,
+  danger,
+  disabled,
+  onClick,
+}: {
+  icon: typeof Copy;
+  label: string;
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" role="menuitem" className={danger ? "pn-danger" : undefined} disabled={disabled} onClick={onClick}>
+      <Icon size={14} />
+      <span>{label}</span>
+      {hint && <kbd>{hint}</kbd>}
+    </button>
+  );
+}
+
+/** The text position under a point, for placing the caret where the merchant clicked. */
+function caretRangeAt(x: number, y: number): Range | null {
+  const d = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  if (d.caretPositionFromPoint) {
+    const pos = d.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    const r = document.createRange();
+    r.setStart(pos.offsetNode, pos.offset);
+    r.collapse(true);
+    return r;
+  }
+  return document.caretRangeFromPoint?.(x, y) ?? null;
+}
+
+interface ClipboardData {
+  block?: Block;
+  style?: BlockStyle;
+}
+
+const CLIPBOARD_KEY = "pagenest.clipboard.v1";
+
+/**
+ * Copied section and style. Kept in localStorage too, so they can be pasted into another page;
+ * if storage is blocked (some privacy settings), copying still works within this page.
+ */
+function useClipboard() {
+  const memory = useRef<ClipboardData>({});
+  // Re-render after copying, so menus enable "Paste".
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  const read = (): ClipboardData => {
+    try {
+      const raw = window.localStorage.getItem(CLIPBOARD_KEY);
+      if (raw) return JSON.parse(raw) as ClipboardData;
+    } catch {
+      // unavailable or unreadable: fall back to this page's copy
+    }
+    return memory.current;
+  };
+  return {
+    // Read when needed (menus, shortcuts), which also picks up a copy made in another page.
+    get: (): ClipboardData => (typeof window === "undefined" ? {} : read()),
+    set: (patch: ClipboardData) => {
+      const next = { ...read(), ...patch };
+      memory.current = next;
+      try {
+        window.localStorage.setItem(CLIPBOARD_KEY, JSON.stringify(next));
+      } catch {
+        // storage blocked: keep it in memory only
+      }
+      bump();
+    },
+  };
 }
 
 function layerName(b: Block): string {

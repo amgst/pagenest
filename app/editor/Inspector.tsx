@@ -1,6 +1,18 @@
 // Right-hand settings panel: block content, block style, and page settings.
-import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp, ImagePlus, Loader2, Plus, Trash2, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  Loader2,
+  Monitor,
+  Plus,
+  RotateCcw,
+  Smartphone,
+  Tablet,
+  Trash2,
+  X,
+} from "lucide-react";
 import { sizedImage, type ResolvedData } from "./render";
 import {
   asItems,
@@ -8,9 +20,14 @@ import {
   BLOCK_MAP,
   num,
   asDateTime,
+  FONTS,
+  resolveResponsive,
   str,
+  toAnchor,
   type Block,
   type BlockStyle,
+  type Device,
+  type ResponsiveStyle,
   type Field,
   type PageDoc,
   type Props,
@@ -428,62 +445,363 @@ function move<T>(arr: T[], from: number, to: number): T[] {
 
 // ---------- block style ----------
 
+const DEVICE_ICONS: [Device, typeof Monitor, string][] = [
+  ["desktop", Monitor, "Desktop"],
+  ["tablet", Tablet, "Tablet"],
+  ["mobile", Smartphone, "Mobile"],
+];
+
+/** Collapsible group of style settings. */
+function Group({ title, open = false, children }: { title: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="pn-style-group" open={open}>
+      <summary>{title}</summary>
+      <div className="pn-style-group-body">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * Label for a setting that can differ per device: shows which device is being edited (switching it
+ * also switches the canvas, like the toolbar) and offers to reset a tablet/mobile override.
+ */
+function ResponsiveLabel({
+  htmlFor,
+  label,
+  value,
+  device,
+  onDevice,
+  onReset,
+}: {
+  htmlFor?: string;
+  label: string;
+  value?: string;
+  device: Device;
+  onDevice: (d: Device) => void;
+  /** Present when this device overrides the value it would otherwise inherit. */
+  onReset?: () => void;
+}) {
+  return (
+    <div className="pn-resp-label">
+      {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span className="pn-label">{label}</span>}
+      <span className="pn-resp-devices" role="radiogroup" aria-label={`${label}: device`}>
+        {DEVICE_ICONS.map(([d, Icon, name]) => (
+          <button
+            type="button"
+            key={d}
+            role="radio"
+            aria-checked={device === d}
+            className={device === d ? "on" : ""}
+            title={`Edit for ${name.toLowerCase()}`}
+            onClick={() => onDevice(d)}
+          >
+            <Icon size={12} />
+          </button>
+        ))}
+      </span>
+      {onReset && (
+        <button type="button" className="pn-resp-reset" title={`Use the ${device === "mobile" ? "tablet" : "desktop"} value`} onClick={onReset}>
+          <RotateCcw size={12} />
+        </button>
+      )}
+      {value !== undefined && <span className="pn-value">{value}</span>}
+    </div>
+  );
+}
+
+/** A range slider with a number box, as most style values need both. */
+function Slider({
+  id,
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+}: {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (v: number) => void;
+}) {
+  const clamp = (n: number) => Math.min(max, Math.max(min, n));
+  return (
+    <div className="pn-slider">
+      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-label="Value"
+        onChange={(e) => {
+          const n = Number(e.target.value);
+          if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n));
+        }}
+      />
+    </div>
+  );
+}
+
 export function StylePanel({
   block,
+  device,
+  onDevice,
   onStyle,
+  api,
 }: {
   block: Block;
+  device: Device;
+  onDevice: (d: Device) => void;
   onStyle: (patch: Partial<BlockStyle>, coalesceKey?: string) => void;
+  api: PickerApi;
 }) {
   const s = block.style;
+  const id = (name: string) => `${block.id}-${name}`;
   const k = (name: string) => `${block.id}.style.${name}`;
+
+  // Responsive values: desktop edits the base value, tablet/mobile store an override.
+  const get = <K extends keyof ResponsiveStyle>(key: K) => resolveResponsive(s, key, device);
+  const set = <K extends keyof ResponsiveStyle>(key: K, v: ResponsiveStyle[K]) => {
+    if (device === "desktop") onStyle({ [key]: v } as Partial<BlockStyle>, k(key));
+    else onStyle({ [device]: { ...s[device], [key]: v } } as Partial<BlockStyle>, k(`${device}.${key}`));
+  };
+  const resetFor = (key: keyof ResponsiveStyle) =>
+    device !== "desktop" && s[device][key] !== undefined
+      ? () => {
+          const rest = { ...s[device] };
+          delete rest[key];
+          onStyle({ [device]: rest } as Partial<BlockStyle>);
+        }
+      : undefined;
+  const resp = (key: keyof ResponsiveStyle, label: string, value?: string) => (
+    <ResponsiveLabel
+      htmlFor={id(key)}
+      label={label}
+      value={value}
+      device={device}
+      onDevice={onDevice}
+      onReset={resetFor(key)}
+    />
+  );
+  const px = (n: number) => `${n}px`;
+
   return (
     <>
-      <ColorField id={`${block.id}-bg`} label="Background" value={s.bg} onChange={(v) => onStyle({ bg: v }, k("bg"))} />
-      <ColorField id={`${block.id}-color`} label="Text color" value={s.color} onChange={(v) => onStyle({ color: v }, k("color"))} />
-      <div className="pn-field">
-        <span className="pn-label">Alignment</span>
-        <Segmented
-          value={s.align}
-          options={[
-            ["left", "Left"],
-            ["center", "Center"],
-            ["right", "Right"],
-          ]}
-          onChange={(v) => onStyle({ align: v as BlockStyle["align"] })}
+      {device !== "desktop" && (
+        <p className="pn-note pn-device-note">
+          Editing for <b>{device}</b>. Settings marked with device icons apply to {device} screens only; the rest apply everywhere.
+        </p>
+      )}
+
+      <Group title="Layout" open>
+        <div className="pn-field">
+          {resp("align", "Alignment")}
+          <Segmented
+            value={get("align")}
+            options={[
+              ["left", "Left"],
+              ["center", "Center"],
+              ["right", "Right"],
+            ]}
+            onChange={(v) => set("align", v as BlockStyle["align"])}
+          />
+        </div>
+        <div className="pn-field">
+          <span className="pn-label">Content width</span>
+          <Segmented
+            value={s.width}
+            options={[
+              ["narrow", "Narrow"],
+              ["normal", "Normal"],
+              ["full", "Full"],
+            ]}
+            onChange={(v) => onStyle({ width: v as BlockStyle["width"] })}
+          />
+        </div>
+        <div className="pn-field">
+          {resp("padTop", "Padding top", px(get("padTop")))}
+          <Slider id={id("padTop")} value={get("padTop")} min={0} max={240} step={4} onChange={(v) => set("padTop", v)} />
+        </div>
+        <div className="pn-field">
+          {resp("padBottom", "Padding bottom", px(get("padBottom")))}
+          <Slider id={id("padBottom")} value={get("padBottom")} min={0} max={240} step={4} onChange={(v) => set("padBottom", v)} />
+        </div>
+        <div className="pn-field">
+          {resp("padX", "Side padding", px(get("padX")))}
+          <Slider id={id("padX")} value={get("padX")} min={0} max={120} step={4} onChange={(v) => set("padX", v)} />
+        </div>
+        <div className="pn-field">
+          {resp("marginTop", "Margin top", px(get("marginTop")))}
+          <Slider id={id("marginTop")} value={get("marginTop")} min={-120} max={200} step={4} onChange={(v) => set("marginTop", v)} />
+        </div>
+        <div className="pn-field">
+          {resp("marginBottom", "Margin bottom", px(get("marginBottom")))}
+          <Slider id={id("marginBottom")} value={get("marginBottom")} min={-120} max={200} step={4} onChange={(v) => set("marginBottom", v)} />
+        </div>
+      </Group>
+
+      <Group title="Background">
+        <div className="pn-field">
+          <span className="pn-label">Type</span>
+          <Segmented
+            value={s.bgType}
+            options={[
+              ["color", "Color"],
+              ["gradient", "Gradient"],
+              ["image", "Image"],
+            ]}
+            onChange={(v) => onStyle({ bgType: v as BlockStyle["bgType"] })}
+          />
+        </div>
+        <ColorField
+          id={id("bg")}
+          label={s.bgType === "gradient" ? "From" : s.bgType === "image" ? "Color behind the image" : "Background color"}
+          value={s.bg}
+          onChange={(v) => onStyle({ bg: v }, k("bg"))}
         />
-      </div>
-      <div className="pn-field">
-        <span className="pn-label">Content width</span>
-        <Segmented
-          value={s.width}
-          options={[
-            ["narrow", "Narrow"],
-            ["normal", "Normal"],
-            ["full", "Full"],
-          ]}
-          onChange={(v) => onStyle({ width: v as BlockStyle["width"] })}
-        />
-      </div>
-      <div className="pn-field">
-        <label htmlFor={`${block.id}-pad`}>
-          Vertical padding <span className="pn-value">{s.padY}px</span>
+        {s.bgType === "gradient" && (
+          <>
+            <ColorField id={id("bg2")} label="To" value={s.bg2} onChange={(v) => onStyle({ bg2: v }, k("bg2"))} />
+            <div className="pn-field">
+              <label htmlFor={id("angle")}>
+                Angle <span className="pn-value">{s.gradientAngle}°</span>
+              </label>
+              <Slider id={id("angle")} value={s.gradientAngle} min={0} max={360} step={15} onChange={(v) => onStyle({ gradientAngle: v }, k("angle"))} />
+            </div>
+          </>
+        )}
+        {s.bgType === "image" && (
+          <>
+            <ImageField id={id("bgImage")} label="Image" value={s.bgImage} onChange={(v) => onStyle({ bgImage: v }, k("bgImage"))} api={api} />
+            <ColorField id={id("overlay")} label="Overlay color" value={s.overlay} onChange={(v) => onStyle({ overlay: v }, k("overlay"))} />
+            <div className="pn-field">
+              <label htmlFor={id("overlayOpacity")}>
+                Overlay strength <span className="pn-value">{s.overlayOpacity}%</span>
+              </label>
+              <Slider id={id("overlayOpacity")} value={s.overlayOpacity} min={0} max={90} step={5} onChange={(v) => onStyle({ overlayOpacity: v }, k("overlayOpacity"))} />
+            </div>
+          </>
+        )}
+      </Group>
+
+      <Group title="Typography">
+        <ColorField id={id("color")} label="Text color" value={s.color} onChange={(v) => onStyle({ color: v }, k("color"))} />
+        <FontSelect id={id("headingFont")} label="Heading font" value={s.headingFont} inheritLabel="Page font" onChange={(v) => onStyle({ headingFont: v })} />
+        <FontSelect id={id("bodyFont")} label="Text font" value={s.bodyFont} inheritLabel="Page font" onChange={(v) => onStyle({ bodyFont: v })} />
+        <div className="pn-field">
+          <label htmlFor={id("headingWeight")}>Heading weight</label>
+          <select id={id("headingWeight")} value={s.headingWeight} onChange={(e) => onStyle({ headingWeight: Number(e.target.value) })}>
+            <option value={0}>Default</option>
+            <option value={400}>Regular</option>
+            <option value={500}>Medium</option>
+            <option value={600}>Semibold</option>
+            <option value={700}>Bold</option>
+            <option value={800}>Extra bold</option>
+          </select>
+        </div>
+        <div className="pn-field">
+          {resp("headingSize", "Heading size", get("headingSize") ? px(get("headingSize")) : "Auto")}
+          <Slider id={id("headingSize")} value={get("headingSize")} min={0} max={120} onChange={(v) => set("headingSize", v)} />
+        </div>
+        <div className="pn-field">
+          {resp("textSize", "Text size", get("textSize") ? px(get("textSize")) : "Auto")}
+          <Slider id={id("textSize")} value={get("textSize")} min={0} max={40} onChange={(v) => set("textSize", v)} />
+        </div>
+      </Group>
+
+      <Group title="Border & shadow">
+        <div className="pn-field">
+          <label htmlFor={id("borderWidth")}>
+            Border <span className="pn-value">{s.borderWidth}px</span>
+          </label>
+          <Slider id={id("borderWidth")} value={s.borderWidth} min={0} max={12} onChange={(v) => onStyle({ borderWidth: v }, k("borderWidth"))} />
+        </div>
+        {s.borderWidth > 0 && (
+          <ColorField id={id("borderColor")} label="Border color" value={s.borderColor} onChange={(v) => onStyle({ borderColor: v }, k("borderColor"))} />
+        )}
+        <div className="pn-field">
+          <label htmlFor={id("radius")}>
+            Corner radius <span className="pn-value">{s.radius}px</span>
+          </label>
+          <Slider id={id("radius")} value={s.radius} min={0} max={60} onChange={(v) => onStyle({ radius: v }, k("radius"))} />
+        </div>
+        <div className="pn-field">
+          <span className="pn-label">Shadow</span>
+          <Segmented
+            value={s.shadow}
+            options={[
+              ["none", "None"],
+              ["soft", "Soft"],
+              ["medium", "Medium"],
+              ["strong", "Strong"],
+            ]}
+            onChange={(v) => onStyle({ shadow: v as BlockStyle["shadow"] })}
+          />
+        </div>
+      </Group>
+
+      <Group title="Visibility & advanced">
+        <span className="pn-label">Show on</span>
+        <div className="pn-check-row">
+          {(
+            [
+              ["hideDesktop", "Desktop"],
+              ["hideTablet", "Tablet"],
+              ["hideMobile", "Mobile"],
+            ] as const
+          ).map(([key, label]) => (
+            <label className="pn-check" key={key}>
+              <input type="checkbox" checked={!s[key]} onChange={(e) => onStyle({ [key]: !e.target.checked })} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <label className="pn-check">
+          <input type="checkbox" checked={s.hidden} onChange={(e) => onStyle({ hidden: e.target.checked })} />
+          Hide everywhere
         </label>
-        <input
-          id={`${block.id}-pad`}
-          type="range"
-          min={0}
-          max={160}
-          step={4}
-          value={s.padY}
-          onChange={(e) => onStyle({ padY: Number(e.target.value) }, k("padY"))}
-        />
-      </div>
-      <label className="pn-check">
-        <input type="checkbox" checked={s.hidden} onChange={(e) => onStyle({ hidden: e.target.checked })} />
-        Hide on storefront
-      </label>
+        <div className="pn-field">
+          <label htmlFor={id("anchor")}>Anchor ID</label>
+          <input
+            id={id("anchor")}
+            value={s.anchor}
+            placeholder="e.g. faq"
+            onChange={(e) => onStyle({ anchor: toAnchor(e.target.value) }, k("anchor"))}
+          />
+          <small>{s.anchor ? `Link straight to this section with #${s.anchor}` : "Lets buttons and menus link to this section."}</small>
+        </div>
+      </Group>
     </>
+  );
+}
+
+function FontSelect({
+  id,
+  label,
+  value,
+  inheritLabel,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  inheritLabel: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="pn-field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        {FONTS.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.id === "" ? inheritLabel : f.label}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -597,6 +915,8 @@ export function PagePanel({
             : "Sections stay inside your theme's page column."}
         </small>
       </div>
+      <FontSelect id="pn-page-heading-font" label="Heading font" value={doc.headingFont} inheritLabel="Theme font" onChange={(v) => onDoc({ headingFont: v })} />
+      <FontSelect id="pn-page-body-font" label="Text font" value={doc.bodyFont} inheritLabel="Theme font" onChange={(v) => onDoc({ bodyFont: v })} />
 
       <h4 className="pn-subhead">Search engine listing</h4>
       <div className="pn-serp">

@@ -935,3 +935,182 @@ body {
     padding: 10px;
   }
 }
+
+/* ---------- Style tab: groups, per-device controls, sliders ---------- */
+.pn-style-group {
+  border-top: 1px solid var(--pn-line);
+  margin: 0 -16px;
+  padding: 0 16px;
+}
+.pn-style-group:last-of-type {
+  border-bottom: 1px solid var(--pn-line);
+}
+.pn-style-group > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 13px 0;
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pn-style-group > summary::-webkit-details-marker {
+  display: none;
+}
+.pn-style-group > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--pn-muted);
+  border-bottom: 1.5px solid var(--pn-muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+.pn-style-group[open] > summary::after {
+  transform: rotate(-135deg) translateY(-2px);
+}
+.pn-style-group-body {
+  padding-bottom: 8px;
+}
+.pn-style-group-body > .pn-field:first-child {
+  margin-top: 0;
+}
+.pn-resp-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.pn-resp-label > label,
+.pn-resp-label > .pn-label {
+  display: inline;
+}
+.pn-resp-label .pn-value {
+  margin-left: auto;
+}
+.pn-resp-devices {
+  display: inline-flex;
+  background: #f3f4f6;
+  border-radius: 6px;
+  padding: 1px;
+}
+.pn-resp-devices button {
+  border: 0;
+  background: none;
+  width: 20px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--pn-muted);
+  padding: 0;
+}
+.pn-resp-devices button.on {
+  background: #fff;
+  color: var(--pn-accent);
+  box-shadow: 0 1px 2px #0002;
+}
+.pn-resp-reset {
+  border: 0;
+  background: none;
+  color: var(--pn-accent);
+  padding: 2px;
+  display: grid;
+  place-items: center;
+}
+.pn-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 58px;
+  gap: 8px;
+  align-items: center;
+}
+.pn-slider input[type="range"] {
+  accent-color: var(--pn-accent);
+  width: 100%;
+}
+.pn-slider input[type="number"] {
+  width: 100%;
+  border: 1px solid #dfe1e6;
+  border-radius: 8px;
+  padding: 6px 6px;
+  font: inherit;
+  text-align: right;
+}
+.pn-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0 0;
+}
+.pn-check-row .pn-check {
+  margin: 4px 0;
+}
+.pn-device-note {
+  background: var(--pn-accent-soft);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 0 0 12px;
+}
+
+/* ---------- inline text editing on the canvas ---------- */
+.pn-block.selected [data-pn-edit]:hover {
+  outline: 1px dashed var(--pn-accent);
+  outline-offset: 3px;
+  cursor: text;
+}
+.pn-canvas .pn-editing {
+  outline: 2px solid var(--pn-accent) !important;
+  outline-offset: 3px;
+  cursor: text;
+  caret-color: var(--pn-accent);
+}
+/* Page fonts apply inside the canvas; the editor's own controls keep the editor font. */
+.pn-block-tools,
+.pn-block-tools * {
+  font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif !important;
+}
+
+/* ---------- right-click menu ---------- */
+.pn-context-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 220px;
+  background: #fff;
+  border: 1px solid var(--pn-line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px #0000002a;
+  padding: 5px;
+  font-size: 13px;
+}
+.pn-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+}
+.pn-context-menu button:hover:not(:disabled) {
+  background: var(--pn-accent-soft);
+}
+.pn-context-menu button span {
+  flex: 1;
+}
+.pn-context-menu kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--pn-muted);
+}
+.pn-context-menu button.pn-danger {
+  color: #c73a46;
+}
+.pn-context-menu hr {
+  border: 0;
+  border-top: 1px solid var(--pn-line);
+  margin: 4px 2px;
+}

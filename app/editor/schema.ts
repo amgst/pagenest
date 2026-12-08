@@ -4,14 +4,73 @@
 export type Align = "left" | "center" | "right";
 export type Width = "narrow" | "normal" | "full";
 
-export interface BlockStyle {
-  bg: string;
-  color: string;
+export type Device = "desktop" | "tablet" | "mobile";
+export const DEVICE_IDS: Device[] = ["desktop", "tablet", "mobile"];
+
+/** Style values that can differ per device. Tablet and mobile inherit from the size above them. */
+export interface ResponsiveStyle {
   align: Align;
-  padY: number;
-  width: Width;
-  hidden: boolean;
+  padTop: number;
+  padBottom: number;
+  /** Space between the content and the left/right edges. */
+  padX: number;
+  marginTop: number;
+  marginBottom: number;
+  /** Main heading size in px; 0 keeps the section's own size. */
+  headingSize: number;
+  /** Body text size in px; 0 keeps the default. */
+  textSize: number;
 }
+
+export const RESPONSIVE_KEYS: (keyof ResponsiveStyle)[] = [
+  "align",
+  "padTop",
+  "padBottom",
+  "padX",
+  "marginTop",
+  "marginBottom",
+  "headingSize",
+  "textSize",
+];
+
+export type Shadow = "none" | "soft" | "medium" | "strong";
+export type BgType = "color" | "gradient" | "image";
+
+export interface BlockStyle extends ResponsiveStyle {
+  bgType: BgType;
+  bg: string;
+  /** Second gradient color. */
+  bg2: string;
+  gradientAngle: number;
+  bgImage: string;
+  /** Color laid over a background image so text stays readable. */
+  overlay: string;
+  /** 0–100. */
+  overlayOpacity: number;
+  color: string;
+  /** Font ids from FONTS; "" inherits (the page font, then the theme's). */
+  headingFont: string;
+  bodyFont: string;
+  /** 0 keeps the default weight. */
+  headingWeight: number;
+  borderWidth: number;
+  borderColor: string;
+  radius: number;
+  shadow: Shadow;
+  width: Width;
+  /** Hidden everywhere on the storefront. */
+  hidden: boolean;
+  hideDesktop: boolean;
+  hideTablet: boolean;
+  hideMobile: boolean;
+  /** HTML id, so menus and buttons can link to #anchor. */
+  anchor: string;
+  tablet: Partial<ResponsiveStyle>;
+  mobile: Partial<ResponsiveStyle>;
+}
+
+/** What block definitions may set: any style, plus `padY` as shorthand for equal top and bottom padding. */
+export type StylePreset = Partial<BlockStyle> & { padY?: number };
 
 export type Props = Record<string, unknown>;
 
@@ -33,6 +92,9 @@ export interface PageDoc {
    * narrow column; without this, sections are only as wide as that column.
    */
   fullWidth: boolean;
+  /** Page-wide fonts (FONTS ids); sections can override them. "" keeps the theme's. */
+  headingFont: string;
+  bodyFont: string;
   blocks: Block[];
 }
 
@@ -82,7 +144,7 @@ export interface BlockDef {
   label: string;
   group: "Basic" | "Store" | "Engagement" | "Marketing" | "Custom";
   defaults: Props;
-  style?: Partial<BlockStyle>;
+  style?: StylePreset;
   fields: Field[];
 }
 
@@ -569,13 +631,152 @@ export const BLOCK_MAP = Object.fromEntries(BLOCKS.map((b) => [b.type, b])) as R
 export const GROUPS: BlockDef["group"][] = ["Basic", "Store", "Engagement", "Marketing", "Custom"];
 
 export const DEFAULT_STYLE: BlockStyle = {
-  bg: "#ffffff",
-  color: "#25272d",
   align: "left",
-  padY: 48,
+  padTop: 48,
+  padBottom: 48,
+  padX: 20,
+  marginTop: 0,
+  marginBottom: 0,
+  headingSize: 0,
+  textSize: 0,
+  bgType: "color",
+  bg: "#ffffff",
+  bg2: "#fff1ed",
+  gradientAngle: 135,
+  bgImage: "",
+  overlay: "#000000",
+  overlayOpacity: 35,
+  color: "#25272d",
+  headingFont: "",
+  bodyFont: "",
+  headingWeight: 0,
+  borderWidth: 0,
+  borderColor: "#e8e9ed",
+  radius: 0,
+  shadow: "none",
   width: "normal",
   hidden: false,
+  hideDesktop: false,
+  hideTablet: false,
+  hideMobile: false,
+  anchor: "",
+  tablet: {},
+  mobile: {},
 };
+
+/** Fonts offered in the editor. `css` is the font-family value; `google` names a Google Fonts family to load. */
+export const FONTS: { id: string; label: string; css: string; google?: string }[] = [
+  { id: "", label: "Theme font", css: "" },
+  { id: "system", label: "System sans-serif", css: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+  { id: "georgia", label: "Georgia (serif)", css: "Georgia, 'Times New Roman', serif" },
+  { id: "inter", label: "Inter", css: "'Inter', sans-serif", google: "Inter:wght@400;500;600;700;800" },
+  { id: "dm-sans", label: "DM Sans", css: "'DM Sans', sans-serif", google: "DM+Sans:wght@400;500;600;700;800" },
+  { id: "poppins", label: "Poppins", css: "'Poppins', sans-serif", google: "Poppins:wght@400;500;600;700;800" },
+  { id: "montserrat", label: "Montserrat", css: "'Montserrat', sans-serif", google: "Montserrat:wght@400;500;600;700;800" },
+  { id: "lato", label: "Lato", css: "'Lato', sans-serif", google: "Lato:wght@400;700;900" },
+  { id: "space-grotesk", label: "Space Grotesk", css: "'Space Grotesk', sans-serif", google: "Space+Grotesk:wght@400;500;600;700" },
+  { id: "playfair", label: "Playfair Display", css: "'Playfair Display', serif", google: "Playfair+Display:wght@400;600;700;800" },
+  { id: "lora", label: "Lora", css: "'Lora', serif", google: "Lora:wght@400;600;700" },
+  { id: "dm-serif", label: "DM Serif Display", css: "'DM Serif Display', serif", google: "DM+Serif+Display" },
+  { id: "oswald", label: "Oswald", css: "'Oswald', sans-serif", google: "Oswald:wght@400;500;600;700" },
+];
+
+export const FONT_MAP = Object.fromEntries(FONTS.map((f) => [f.id, f]));
+
+const ALIGNS: Align[] = ["left", "center", "right"];
+const WIDTH_VALUES: Width[] = ["narrow", "normal", "full"];
+const SHADOWS: Shadow[] = ["none", "soft", "medium", "strong"];
+const BG_TYPES: BgType[] = ["color", "gradient", "image"];
+
+function clampNum(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+}
+
+const pick = <T extends string>(v: unknown, options: T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+/** Only the responsive keys, each validated; anything unset is left out so it inherits. */
+function cleanResponsive(raw: unknown): Partial<ResponsiveStyle> {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: Partial<ResponsiveStyle> = {};
+  if (o.align !== undefined) out.align = pick(o.align, ALIGNS, "left");
+  for (const k of ["padTop", "padBottom", "padX", "marginTop", "marginBottom"] as const) {
+    if (o[k] !== undefined && o[k] !== null && o[k] !== "") out[k] = clampNum(o[k], 0, -200, 400);
+  }
+  for (const k of ["headingSize", "textSize"] as const) {
+    if (o[k] !== undefined && o[k] !== null && o[k] !== "") out[k] = clampNum(o[k], 0, 0, 160);
+  }
+  return out;
+}
+
+/**
+ * Fill in and validate a block's style, upgrading older pages: `padY` became padTop/padBottom,
+ * and full-width sections used to have no side padding.
+ */
+export function normalizeStyle(raw: unknown, preset: StylePreset = {}): BlockStyle {
+  const legacy = { ...preset, ...((raw && typeof raw === "object" ? raw : {}) as StylePreset) };
+  const merged: Record<string, unknown> = { ...DEFAULT_STYLE, ...legacy };
+  if (typeof legacy.padY === "number") {
+    if (legacy.padTop === undefined) merged.padTop = legacy.padY;
+    if (legacy.padBottom === undefined) merged.padBottom = legacy.padY;
+  }
+  if (legacy.width === "full" && legacy.padX === undefined) merged.padX = 0;
+  const d = DEFAULT_STYLE;
+  const color = (v: unknown, fallback: string) => (isHexColor(v) ? v.toLowerCase() : fallback);
+  return {
+    align: pick(merged.align, ALIGNS, d.align),
+    padTop: clampNum(merged.padTop, d.padTop, 0, 400),
+    padBottom: clampNum(merged.padBottom, d.padBottom, 0, 400),
+    padX: clampNum(merged.padX, d.padX, 0, 200),
+    marginTop: clampNum(merged.marginTop, 0, -200, 400),
+    marginBottom: clampNum(merged.marginBottom, 0, -200, 400),
+    headingSize: clampNum(merged.headingSize, 0, 0, 160),
+    textSize: clampNum(merged.textSize, 0, 0, 160),
+    bgType: pick(merged.bgType, BG_TYPES, d.bgType),
+    bg: color(merged.bg, d.bg),
+    bg2: color(merged.bg2, d.bg2),
+    gradientAngle: clampNum(merged.gradientAngle, d.gradientAngle, 0, 360),
+    bgImage: typeof merged.bgImage === "string" ? merged.bgImage : "",
+    overlay: color(merged.overlay, d.overlay),
+    overlayOpacity: clampNum(merged.overlayOpacity, d.overlayOpacity, 0, 100),
+    color: color(merged.color, d.color),
+    headingFont: typeof merged.headingFont === "string" && merged.headingFont in FONT_MAP ? merged.headingFont : "",
+    bodyFont: typeof merged.bodyFont === "string" && merged.bodyFont in FONT_MAP ? merged.bodyFont : "",
+    headingWeight: [0, 400, 500, 600, 700, 800].includes(merged.headingWeight as number) ? (merged.headingWeight as number) : 0,
+    borderWidth: clampNum(merged.borderWidth, 0, 0, 20),
+    borderColor: color(merged.borderColor, d.borderColor),
+    radius: clampNum(merged.radius, 0, 0, 80),
+    shadow: pick(merged.shadow, SHADOWS, d.shadow),
+    width: pick(merged.width, WIDTH_VALUES, d.width),
+    hidden: merged.hidden === true,
+    hideDesktop: merged.hideDesktop === true,
+    hideTablet: merged.hideTablet === true,
+    hideMobile: merged.hideMobile === true,
+    anchor: toAnchor(merged.anchor),
+    tablet: cleanResponsive(merged.tablet),
+    mobile: cleanResponsive(merged.mobile),
+  };
+}
+
+/** Letters, digits, dashes and underscores only, so it is a valid id and #link. */
+export function toAnchor(v: unknown): string {
+  return typeof v === "string"
+    ? v
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60)
+    : "";
+}
+
+/** The value a responsive style has on `device`: its own override, else the next larger size's. */
+export function resolveResponsive<K extends keyof ResponsiveStyle>(s: BlockStyle, key: K, device: Device): ResponsiveStyle[K] {
+  if (device === "mobile" && s.mobile[key] !== undefined) return s.mobile[key] as ResponsiveStyle[K];
+  if (device !== "desktop" && s.tablet[key] !== undefined) return s.tablet[key] as ResponsiveStyle[K];
+  return s[key];
+}
 
 export const DEFAULT_ACCENT = "#e94d59";
 
@@ -592,7 +793,7 @@ export function createBlock(type: BlockType, overrides: Props = {}): Block {
     id: newId(),
     type,
     props: structuredClone({ ...def.defaults, ...overrides }),
-    style: { ...DEFAULT_STYLE, ...def.style },
+    style: normalizeStyle({}, def.style),
   };
 }
 
@@ -647,19 +848,30 @@ export function parseDoc(json: string | null | undefined): PageDoc {
     seoTitle: str(obj.seoTitle),
     seoDescription: str(obj.seoDescription),
     fullWidth: obj.fullWidth !== false, // on unless turned off, including pages saved before the setting existed
+    headingFont: typeof obj.headingFont === "string" && obj.headingFont in FONT_MAP ? obj.headingFont : "",
+    bodyFont: typeof obj.bodyFont === "string" && obj.bodyFont in FONT_MAP ? obj.bodyFont : "",
     blocks: blocks
       .filter((b): b is Block => !!b && typeof b === "object" && (b as Block).type in BLOCK_MAP)
       .map((b) => ({
         id: typeof b.id === "string" && b.id ? b.id : newId(),
         type: b.type,
         props: { ...BLOCK_MAP[b.type].defaults, ...(b.props || {}) },
-        style: { ...DEFAULT_STYLE, ...BLOCK_MAP[b.type].style, ...(b.style || {}) },
+        style: normalizeStyle(b.style, BLOCK_MAP[b.type].style),
       })),
   };
 }
 
 export function newDoc(blocks: Block[] = []): PageDoc {
-  return { version: 1, accent: DEFAULT_ACCENT, seoTitle: "", seoDescription: "", fullWidth: true, blocks };
+  return {
+    version: 1,
+    accent: DEFAULT_ACCENT,
+    seoTitle: "",
+    seoDescription: "",
+    fullWidth: true,
+    headingFont: "",
+    bodyFont: "",
+    blocks,
+  };
 }
 
 /** Turn a title into a URL handle the way Shopify does (lowercase, dashes). */
@@ -693,6 +905,20 @@ export function collectRefs(doc: PageDoc): { productIds: string[]; collectionIds
 
 export function asStringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+/**
+ * Set a text prop by path: "heading", or "items.2.title" for a field of a list item.
+ * Returns `props` unchanged if the path doesn't point at an existing place.
+ */
+export function setPropPath(props: Props, path: string, value: string): Props {
+  const [head, index, key, ...extra] = path.split(".");
+  if (!head || extra.length) return props;
+  if (index === undefined) return { ...props, [head]: value };
+  const list = asItems(props[head]);
+  const i = Number(index);
+  if (!key || !Number.isInteger(i) || !list[i]) return props;
+  return { ...props, [head]: list.map((it, j) => (j === i ? { ...it, [key]: value } : it)) };
 }
 
 export function asItems(v: unknown): Props[] {
@@ -862,7 +1088,7 @@ export const TEMPLATES: Template[] = [
         buttonLabel: "",
         layout: "centered",
       });
-      hero.style = { ...hero.style, align: "center", padY: 80 };
+      hero.style = { ...hero.style, align: "center", padTop: 80, padBottom: 80 };
       return [
         hero,
         createBlock("countdown", { heading: "Launching in", buttonLabel: "", endsAt: daysFromNow(14) }),

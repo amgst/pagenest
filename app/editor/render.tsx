@@ -13,8 +13,10 @@ import {
   str,
   videoEmbedUrl,
   type Block,
+  type Device,
   type PageDoc,
 } from "./schema";
+import { blockClass, hiddenOn, pageCss, SHADOWS, sectionBackground } from "./styles";
 
 export interface ProductCard {
   id: string;
@@ -51,6 +53,15 @@ interface Ctx {
   mode: RenderMode;
   /** Emit small inline scripts (countdown). Off for template thumbnails shown inside the admin. */
   scripts: boolean;
+}
+
+/**
+ * Marks text the editor lets merchants edit in place: `path` is the prop it comes from, e.g.
+ * "heading" or "items.2.title". Only in the editor, so published HTML doesn't carry it.
+ */
+function ed(ctx: Ctx, path: string, multiline = false): Record<string, string> {
+  if (ctx.mode !== "editor") return {};
+  return multiline ? { "data-pn-edit": path, "data-pn-multiline": "" } : { "data-pn-edit": path };
 }
 
 const WIDTHS = { narrow: 680, normal: 1120, full: 99999 } as const;
@@ -97,9 +108,14 @@ export function PageView({
   thumbnail?: boolean;
 }) {
   const bleed = doc.fullWidth && mode === "live" && !thumbnail;
+  const css = (bleed ? FULL_BLEED_CSS : "") + pageCss(doc, mode === "live" && !thumbnail ? "live" : "desktop");
   return (
-    <div data-pagenest="" style={{ width: "100%", boxSizing: "border-box", ...(bleed ? FULL_BLEED : null) }}>
-      {bleed && <style dangerouslySetInnerHTML={{ __html: FULL_BLEED_CSS }} />}
+    <div
+      data-pagenest=""
+      className="pn-root"
+      style={{ width: "100%", boxSizing: "border-box", ...(bleed ? FULL_BLEED : null) }}
+    >
+      {css && <style dangerouslySetInnerHTML={{ __html: css }} />}
       {doc.blocks.map((b) => (
         <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} scripts={!thumbnail} />
       ))}
@@ -113,35 +129,46 @@ export function BlockView({
   data,
   mode,
   scripts = true,
+  device = "desktop",
 }: {
   block: Block;
   accent: string;
   data: ResolvedData;
   mode: RenderMode;
   scripts?: boolean;
+  /** The device the editor is showing; used to fade sections hidden on it. */
+  device?: Device;
 }) {
   if (block.style.hidden && mode === "live") return null;
   const ctx: Ctx = { accent, data, mode, scripts: scripts && mode === "live" };
   const inner = renderInner(block, ctx);
   if (inner === null) return null;
   const s = block.style;
+  const faded = mode === "editor" && hiddenOn(s, device);
   return (
     <section
+      id={s.anchor || undefined}
+      className={`pn-s ${blockClass(block.id)}`}
       style={{
-        background: s.bg,
+        background: sectionBackground(s),
         color: s.color,
         textAlign: s.align,
-        padding: `${num(s.padY, 48)}px 0`,
-        margin: 0,
+        padding: `${s.padTop}px 0 ${s.padBottom}px`,
+        margin: `${s.marginTop}px 0 ${s.marginBottom}px`,
+        border: s.borderWidth ? `${s.borderWidth}px solid ${s.borderColor}` : undefined,
+        borderRadius: s.radius || undefined,
+        boxShadow: SHADOWS[s.shadow] || undefined,
+        overflow: s.radius ? "hidden" : undefined,
         boxSizing: "border-box",
-        opacity: block.style.hidden ? 0.45 : undefined,
+        opacity: faded ? 0.45 : undefined,
       }}
     >
       <div
+        className="pn-in"
         style={{
           maxWidth: WIDTHS[s.width] ?? WIDTHS.normal,
           margin: "0 auto",
-          padding: s.width === "full" ? 0 : "0 20px",
+          padding: `0 ${s.padX}px`,
           boxSizing: "border-box",
         }}
       >
@@ -155,11 +182,26 @@ export function BlockView({
 
 const headingSizes = { s: 20, m: 26, l: 34, xl: 46 } as const;
 
-function H({ level = "h2", size = "l", children }: { level?: string; size?: string; children: ReactNode }) {
+function H({
+  level = "h2",
+  size = "l",
+  sub = false,
+  edit,
+  children,
+}: {
+  level?: string;
+  size?: string;
+  /** A heading inside a card or column: not resized by the section's "Heading size". */
+  sub?: boolean;
+  edit?: Record<string, string>;
+  children: ReactNode;
+}) {
   const Tag = (["h1", "h2", "h3"].includes(level) ? level : "h2") as "h1" | "h2" | "h3";
   const px = headingSizes[size as keyof typeof headingSizes] ?? headingSizes.l;
   return (
     <Tag
+      className={sub ? undefined : "pn-h"}
+      {...edit}
       style={{
         // cqi tracks the editor canvas width; on the storefront (no container) it falls back to the viewport.
         fontSize: `clamp(${Math.round(px * 0.7)}px, ${(px / 11).toFixed(2)}cqi, ${px}px)`,
@@ -174,12 +216,12 @@ function H({ level = "h2", size = "l", children }: { level?: string; size?: stri
   );
 }
 
-function Paragraphs({ text, style }: { text: string; style?: CSSProperties }) {
+function Paragraphs({ text, style, edit }: { text: string; style?: CSSProperties; edit?: Record<string, string> }) {
   const paras = text.split(/\n\s*\n/).filter((p) => p.trim());
-  return (
+  const body = (
     <>
       {paras.map((p, i) => (
-        <p key={i} style={{ margin: "0 0 12px", lineHeight: 1.65, opacity: 0.85, ...style }}>
+        <p key={i} className="pn-p" style={{ margin: "0 0 12px", lineHeight: 1.65, opacity: 0.85, ...style }}>
           {p.split("\n").map((line, j) => (
             <span key={j}>
               {j > 0 && <br />}
@@ -190,6 +232,8 @@ function Paragraphs({ text, style }: { text: string; style?: CSSProperties }) {
       ))}
     </>
   );
+  // In the editor the paragraphs get a wrapper, so they can be edited as one piece of text.
+  return edit && Object.keys(edit).length ? <div {...edit}>{body}</div> : body;
 }
 
 function Button({
@@ -197,17 +241,20 @@ function Button({
   href,
   accent,
   variant = "solid",
+  edit,
 }: {
   label: string;
   href: string;
   accent: string;
   variant?: string;
+  edit?: Record<string, string>;
 }) {
   if (!label.trim()) return null;
   const outline = variant === "outline";
   return (
     <a
       href={safeHref(href)}
+      {...edit}
       style={{
         display: "inline-block",
         background: outline ? "transparent" : accent,
@@ -445,13 +492,13 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
   switch (block.type) {
     case "heading":
       return (
-        <H level={str(p.level, "h2")} size={str(p.size, "l")}>
+        <H level={str(p.level, "h2")} size={str(p.size, "l")} edit={ed(ctx, "text")}>
           {str(p.text)}
         </H>
       );
 
     case "text":
-      return <Paragraphs text={str(p.text)} style={{ opacity: 1 }} />;
+      return <Paragraphs text={str(p.text)} style={{ opacity: 1 }} edit={ed(ctx, "text", true)} />;
 
     case "image": {
       const img = <Img src={str(p.src)} alt={str(p.alt)} radius={num(p.radius, 12)} ratio={safeImageSrc(str(p.src)) ? undefined : "16 / 7"} />;
@@ -466,7 +513,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
     }
 
     case "button":
-      return <Button label={str(p.label)} href={str(p.link)} accent={ctx.accent} variant={str(p.variant)} />;
+      return <Button label={str(p.label)} href={str(p.link)} accent={ctx.accent} variant={str(p.variant)} edit={ed(ctx, "label")} />;
 
     case "divider":
       return <hr style={{ border: 0, borderTop: "1px solid currentColor", opacity: 0.15, margin: 0 }} />;
@@ -479,15 +526,15 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       const copy = (
         <div style={centered ? { maxWidth: 720, margin: "0 auto", textAlign: "center" } : col}>
           {str(p.eyebrow) && (
-            <div style={{ fontSize: 12, letterSpacing: 1.6, fontWeight: 700, color: ctx.accent, marginBottom: 14 }}>
+            <div {...ed(ctx, "eyebrow")} style={{ fontSize: 12, letterSpacing: 1.6, fontWeight: 700, color: ctx.accent, marginBottom: 14 }}>
               {str(p.eyebrow)}
             </div>
           )}
-          <H level="h1" size="xl">
+          <H level="h1" size="xl" edit={ed(ctx, "heading")}>
             {str(p.heading)}
           </H>
-          <Paragraphs text={str(p.text)} style={{ fontSize: 17 }} />
-          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+          <Paragraphs text={str(p.text)} style={{ fontSize: 17 }} edit={ed(ctx, "text", true)} />
+          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} edit={ed(ctx, "buttonLabel")} />
         </div>
       );
       if (centered) {
@@ -532,8 +579,8 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
           {items.map((it, i) => (
             <div key={i}>
               <div style={{ fontSize: 28, lineHeight: 1, marginBottom: 10 }}>{str(it.icon)}</div>
-              <div style={{ fontWeight: 700, marginBottom: 4 }}>{str(it.title)}</div>
-              {str(it.text) && <div style={{ opacity: 0.75, fontSize: 14 }}>{str(it.text)}</div>}
+              <div {...ed(ctx, `items.${i}.title`)} style={{ fontWeight: 700, marginBottom: 4 }}>{str(it.title)}</div>
+              {str(it.text) && <div {...ed(ctx, `items.${i}.text`)} style={{ opacity: 0.75, fontSize: 14 }}>{str(it.text)}</div>}
             </div>
           ))}
         </div>
@@ -549,8 +596,8 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       if (!products.length && ctx.mode === "live") return null;
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
-          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
+          {str(p.text) && <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />}
           {products.length ? (
             <ProductGrid products={products} ctx={ctx} addToCart={str(p.addToCart) !== "no"} />
           ) : (
@@ -569,8 +616,8 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       const heading = str(p.heading) || c?.title || "";
       return (
         <>
-          {heading && <H>{heading}</H>}
-          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {heading && <H edit={ed(ctx, "heading")}>{heading}</H>}
+          {str(p.text) && <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />}
           {products.length ? (
             <ProductGrid products={products} ctx={ctx} addToCart={str(p.addToCart) !== "no"} />
           ) : (
@@ -600,9 +647,9 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
         <div style={twoCol}>
           {image}
           <div style={{ ...col, order: 1 }}>
-            <H>{str(p.heading)}</H>
-            <Paragraphs text={str(p.text)} />
-            <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+            <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>
+            <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />
+            <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} edit={ed(ctx, "buttonLabel")} />
           </div>
         </div>
       );
@@ -612,7 +659,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       const items = asItems(p.items);
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
           <div
             style={{
               display: "grid",
@@ -637,9 +684,9 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
                   ★★★★★
                 </div>
                 <blockquote style={{ margin: 0, lineHeight: 1.6, border: 0, padding: 0, fontStyle: "normal" }}>
-                  “{str(it.quote)}”
+                  “<span {...ed(ctx, `items.${i}.quote`, true)}>{str(it.quote)}</span>”
                 </blockquote>
-                <figcaption style={{ marginTop: 14, fontWeight: 600, fontSize: 14 }}>— {str(it.author)}</figcaption>
+                <figcaption style={{ marginTop: 14, fontWeight: 600, fontSize: 14 }}>— <span {...ed(ctx, `items.${i}.author`)}>{str(it.author)}</span></figcaption>
               </figure>
             ))}
           </div>
@@ -651,7 +698,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       const items = asItems(p.items);
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
           <div style={{ marginTop: 16, textAlign: "left" }}>
             {items.map((it, i) => (
               <details
@@ -661,7 +708,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
               >
                 <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 16 }}>{str(it.q)}</summary>
                 <div style={{ marginTop: 10 }}>
-                  <Paragraphs text={str(it.a)} />
+                  <Paragraphs text={str(it.a)} edit={ed(ctx, `items.${i}.a`, true)} />
                 </div>
               </details>
             ))}
@@ -673,8 +720,8 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
     case "newsletter":
       return (
         <>
-          <H>{str(p.heading)}</H>
-          <Paragraphs text={str(p.text)} />
+          <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>
+          <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />
           {/* Shopify's built-in customer form: subscribes the email to marketing. */}
           <form
             method="post"
@@ -704,8 +751,8 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
     case "contactForm":
       return (
         <>
-          <H>{str(p.heading)}</H>
-          <Paragraphs text={str(p.text)} />
+          <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>
+          <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />
           <form
             method="post"
             action="/contact#pagenest_contact"
@@ -746,7 +793,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       if (!src && ctx.mode === "live") return null;
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
           {src ? (
             <div style={{ position: "relative", aspectRatio: "16 / 9", borderRadius: 14, overflow: "hidden" }}>
               <iframe
@@ -805,7 +852,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       ));
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
           <div
             style={
               carousel
@@ -837,7 +884,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       const ratio = RATIOS[str(p.ratio)] ?? RATIOS.landscape;
       return (
         <>
-          {str(p.heading) && <H>{str(p.heading)}</H>}
+          {str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>}
           <div
             style={{
               display: "grid",
@@ -854,14 +901,14 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
                   </div>
                 )}
                 {str(it.title) && (
-                  <H level="h3" size="s">
+                  <H level="h3" size="s" sub edit={ed(ctx, `items.${i}.title`)}>
                     {str(it.title)}
                   </H>
                 )}
-                <Paragraphs text={str(it.text)} />
+                <Paragraphs text={str(it.text)} edit={ed(ctx, `items.${i}.text`, true)} />
                 {str(it.linkLabel).trim() && (
                   <a href={safeHref(str(it.link))} style={{ color: ctx.accent, fontWeight: 600, textDecoration: "none" }}>
-                    {str(it.linkLabel)} →
+                    <span {...ed(ctx, `items.${i}.linkLabel`)}>{str(it.linkLabel)}</span> →
                   </a>
                 )}
               </div>
@@ -882,7 +929,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       return (
         <>
           {str(p.heading) && (
-            <div style={{ fontSize: 13, letterSpacing: 1.4, fontWeight: 700, textTransform: "uppercase", opacity: 0.6, marginBottom: 20 }}>
+            <div style={{ fontSize: 13, letterSpacing: 1.4, fontWeight: 700, textTransform: "uppercase", opacity: 0.6, marginBottom: 20 }} {...ed(ctx, "heading")}>
               {str(p.heading)}
             </div>
           )}
@@ -936,7 +983,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
 
     case "countdown": {
       const { at, tz } = asDateTime(p.endsAt);
-      const heading = str(p.heading) && <H>{str(p.heading)}</H>;
+      const heading = str(p.heading) && <H edit={ed(ctx, "heading")}>{str(p.heading)}</H>;
       if (!at) {
         return ctx.mode === "live" ? null : (
           <>
@@ -956,7 +1003,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
       return (
         <>
           {heading}
-          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {str(p.text) && <Paragraphs text={str(p.text)} edit={ed(ctx, "text", true)} />}
           {!live && left <= 0 && (
             <div style={{ margin: "8px 0 16px" }}>
               <EditorHint>This countdown has ended, so it&apos;s hidden on your store.</EditorHint>
@@ -999,7 +1046,7 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
           </div>
           {ticking && <script dangerouslySetInnerHTML={{ __html: COUNTDOWN_JS }} />}
           <p style={{ fontSize: 14, opacity: 0.7, margin: "8px 0 0" }}>Ends {formatEnd(at, tz)}</p>
-          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} edit={ed(ctx, "buttonLabel")} />
         </>
       );
     }

@@ -1,0 +1,145 @@
+// Builds the per-page stylesheet: the parts of a design that inline styles can't express
+// (different values per device, hiding per device, fonts applied to every element inside a section).
+//
+// Base (desktop) layout values stay inline on each section, so a page still looks right if a theme or
+// Shopify's page editor strips the <style> tag. The stylesheet only adds to them, with !important
+// where it has to beat those inline values.
+//
+// Every value written here comes from normalizeStyle()/parseDoc(): numbers, fixed options, font ids
+// from FONTS and sanitised ids. Nothing a merchant types reaches the CSS as free text.
+import {
+  FONT_MAP,
+  isHexColor,
+  safeImageSrc,
+  type Block,
+  type BlockStyle,
+  type Device,
+  type PageDoc,
+  type ResponsiveStyle,
+} from "./schema";
+
+/** Widest screen that counts as tablet, and as mobile (px). */
+export const BREAKPOINTS = { tablet: 1024, mobile: 767 } as const;
+
+export const SHADOWS: Record<BlockStyle["shadow"], string> = {
+  none: "",
+  soft: "0 4px 14px rgba(0,0,0,.06)",
+  medium: "0 10px 30px rgba(0,0,0,.1)",
+  strong: "0 20px 50px rgba(0,0,0,.18)",
+};
+
+/** Class on a block's <section>; block ids are generated, but are filtered anyway. */
+export function blockClass(id: string): string {
+  return `pn-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+}
+
+function rgba(hex: string, opacityPct: number): string {
+  if (!isHexColor(hex)) return `rgba(0,0,0,${opacityPct / 100})`;
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.round(opacityPct) / 100})`;
+}
+
+/** The CSS `background` for a section. */
+export function sectionBackground(s: BlockStyle): string {
+  if (s.bgType === "gradient") return `linear-gradient(${s.gradientAngle}deg, ${s.bg}, ${s.bg2})`;
+  const img = s.bgType === "image" ? safeImageSrc(s.bgImage) : null;
+  if (img) {
+    const tint = rgba(s.overlay, s.overlayOpacity);
+    return `linear-gradient(${tint}, ${tint}), url("${img.replace(/["\\\n]/g, "")}") center / cover no-repeat ${s.bg}`;
+  }
+  return s.bg;
+}
+
+const fontCss = (id: string) => (id && FONT_MAP[id]?.css) || "";
+
+/** Declarations for one device's responsive values, grouped by the element they style. */
+function responsiveRules(sel: string, v: Partial<ResponsiveStyle>): string[] {
+  const section: string[] = [];
+  const inner: string[] = [];
+  if (v.align !== undefined) section.push(`text-align:${v.align}!important`);
+  if (v.padTop !== undefined) section.push(`padding-top:${v.padTop}px!important`);
+  if (v.padBottom !== undefined) section.push(`padding-bottom:${v.padBottom}px!important`);
+  if (v.marginTop !== undefined) section.push(`margin-top:${v.marginTop}px!important`);
+  if (v.marginBottom !== undefined) section.push(`margin-bottom:${v.marginBottom}px!important`);
+  if (v.padX !== undefined) inner.push(`padding-left:${v.padX}px!important`, `padding-right:${v.padX}px!important`);
+  const rules: string[] = [];
+  if (section.length) rules.push(`${sel}{${section.join(";")}}`);
+  if (inner.length) rules.push(`${sel}>.pn-in{${inner.join(";")}}`);
+  if (v.headingSize) rules.push(`${sel} .pn-h{font-size:${v.headingSize}px!important}`);
+  if (v.textSize) rules.push(`${sel} .pn-p{font-size:${v.textSize}px!important}`);
+  return rules;
+}
+
+function fontRules(sel: string, heading: string, body: string, weight = 0): string[] {
+  const rules: string[] = [];
+  const b = fontCss(body);
+  if (b) {
+    rules.push(`${sel},${sel} :is(p,li,a,span,button,input,textarea,select,label,blockquote,figcaption,summary){font-family:${b}!important}`);
+  }
+  const h = fontCss(heading);
+  if (h) rules.push(`${sel} :is(h1,h2,h3,h4){font-family:${h}!important}`);
+  if (weight) rules.push(`${sel} :is(h1,h2,h3,h4){font-weight:${weight}!important}`);
+  return rules;
+}
+
+const media = (query: string, rules: string[]) => (rules.length ? [`@media ${query}{${rules.join("")}}`] : []);
+
+/** Google Fonts families used anywhere on the page, as one @import. */
+function fontImport(doc: PageDoc): string {
+  const ids = new Set([doc.headingFont, doc.bodyFont]);
+  for (const b of doc.blocks) {
+    ids.add(b.style.headingFont);
+    ids.add(b.style.bodyFont);
+  }
+  const families = [...ids].map((id) => FONT_MAP[id]?.google).filter((g): g is string => !!g).sort();
+  if (!families.length) return "";
+  return `@import url("https://fonts.googleapis.com/css2?${families.map((f) => `family=${f}`).join("&")}&display=swap");`;
+}
+
+/**
+ * The page's stylesheet. "live" is the published page, switching with media queries; a device
+ * renders that device's rules unconditionally, for the editor canvas (whose width isn't the
+ * window's) and for thumbnails.
+ */
+export function pageCss(doc: PageDoc, target: "live" | Device): string {
+  const rules: string[] = [];
+  rules.push(...fontRules(".pn-root", doc.headingFont, doc.bodyFont));
+
+  const tablet: string[] = [];
+  const mobile: string[] = [];
+  const hide = { desktop: [] as string[], tablet: [] as string[], mobile: [] as string[] };
+
+  for (const block of doc.blocks as Block[]) {
+    const s = block.style;
+    const sel = `.${blockClass(block.id)}`;
+    rules.push(...fontRules(sel, s.headingFont, s.bodyFont, s.headingWeight));
+    if (s.headingSize) rules.push(`${sel} .pn-h{font-size:${s.headingSize}px!important}`);
+    if (s.textSize) rules.push(`${sel} .pn-p{font-size:${s.textSize}px!important}`);
+    tablet.push(...responsiveRules(sel, s.tablet));
+    mobile.push(...responsiveRules(sel, s.mobile));
+    if (s.hideDesktop) hide.desktop.push(`${sel}{display:none!important}`);
+    if (s.hideTablet) hide.tablet.push(`${sel}{display:none!important}`);
+    if (s.hideMobile) hide.mobile.push(`${sel}{display:none!important}`);
+  }
+
+  if (target === "live") {
+    rules.push(...media(`(max-width:${BREAKPOINTS.tablet}px)`, tablet));
+    rules.push(...media(`(max-width:${BREAKPOINTS.mobile}px)`, mobile));
+    rules.push(...media(`(min-width:${BREAKPOINTS.tablet + 1}px)`, hide.desktop));
+    rules.push(...media(`(min-width:${BREAKPOINTS.mobile + 1}px) and (max-width:${BREAKPOINTS.tablet}px)`, hide.tablet));
+    rules.push(...media(`(max-width:${BREAKPOINTS.mobile}px)`, hide.mobile));
+  } else {
+    // In the editor hidden sections stay visible (faded) so they can still be edited.
+    if (target !== "desktop") rules.push(...tablet);
+    if (target === "mobile") rules.push(...mobile);
+  }
+
+  const css = rules.join("");
+  const imports = fontImport(doc);
+  return css || imports ? imports + css : "";
+}
+
+/** Whether a block is hidden on `device` (or everywhere). */
+export function hiddenOn(s: BlockStyle, device: Device): boolean {
+  return s.hidden || (device === "desktop" ? s.hideDesktop : device === "tablet" ? s.hideTablet : s.hideMobile);
+}
