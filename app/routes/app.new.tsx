@@ -75,7 +75,7 @@ export default function NewPage() {
                   <div className="pn-template-blank">+</div>
                 ) : (
                   <div className="pn-template-scale">
-                    <PageView doc={PREVIEWS[t.id]} data={EMPTY_DATA} mode="live" />
+                    <PageView doc={PREVIEWS[t.id]} data={EMPTY_DATA} mode="live" thumbnail />
                   </div>
                 )}
               </div>

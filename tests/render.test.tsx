@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PageView, type ResolvedData } from "../app/editor/render";
 import {
   collectRefs,
+  asDateTime,
   createBlock,
+  daysFromNow,
   findSampleTestimonial,
   newDoc,
   parseDoc,
@@ -151,4 +153,80 @@ test("full width pages break out of the theme's column on the storefront only", 
 
   const boxed = renderToStaticMarkup(<PageView doc={{ ...doc, fullWidth: false }} data={data} mode="live" />);
   assert.doesNotMatch(boxed, /100vw|<style>/);
+});
+
+const IMG = "https://cdn.shopify.com/s/files/1/a.jpg";
+const storeHtml = (blocks: ReturnType<typeof createBlock>[], extra: object = {}) =>
+  renderToStaticMarkup(<PageView doc={{ ...newDoc(blocks), ...extra }} data={data} mode="live" />);
+const editorHtml = (blocks: ReturnType<typeof createBlock>[]) =>
+  renderToStaticMarkup(<PageView doc={newDoc(blocks)} data={data} mode="editor" />);
+
+test("gallery and logo list skip empty images on the store and vanish when there are none", () => {
+  const empty = createBlock("gallery");
+  assert.equal(storeHtml([empty]).includes("<section"), false);
+  assert.match(editorHtml([empty]), /Image placeholder/);
+
+  const gallery = createBlock("gallery", {
+    layout: "carousel",
+    items: [{ src: IMG, alt: "Look 1", link: "/products/a" }, { src: "", alt: "", link: "" }],
+  });
+  const html = storeHtml([gallery]);
+  assert.equal((html.match(/<img /g) ?? []).length, 1);
+  assert.match(html, /scroll-snap-type:x mandatory/);
+  assert.match(html, /href="\/products\/a"/);
+
+  assert.equal(storeHtml([createBlock("logos")]).includes("<section"), false);
+  const logos = storeHtml([createBlock("logos", { items: [{ src: IMG, alt: "Vogue", link: "" }] })]);
+  assert.match(logos, /alt="Vogue"/);
+  assert.match(logos, /grayscale\(1\)/);
+});
+
+test("columns show images only when set", () => {
+  const html = storeHtml([
+    createBlock("columns", {
+      items: [
+        { image: IMG, title: "One", text: "First", linkLabel: "Read", link: "/pages/one" },
+        { image: "", title: "Two", text: "Second", linkLabel: "", link: "" },
+      ],
+    }),
+  ]);
+  assert.equal((html.match(/<img /g) ?? []).length, 1);
+  assert.match(html, /<h3[^>]*>One<\/h3>/);
+  assert.match(html, /Read →/);
+  assert.doesNotMatch(html, /Image placeholder/);
+});
+
+test("countdown: hidden digits plus a script on the store, gone once it has ended", () => {
+  assert.deepEqual(asDateTime({ at: "nonsense", tz: "X" }), { at: "", tz: "X" });
+
+  const unset = createBlock("countdown");
+  assert.equal(storeHtml([unset]).includes("<section"), false);
+  assert.match(editorHtml([unset]), /Choose when your offer ends/);
+
+  const soon = createBlock("countdown", { endsAt: { at: "2099-01-01T12:00:00.000Z", tz: "Asia/Karachi" } });
+  const store = storeHtml([soon]);
+  assert.match(store, /data-pn-countdown="2099-01-01T12:00:00.000Z"[^>]*style="display:none/);
+  assert.match(store, /<script>\(function\(s\)/);
+  assert.match(store, /Ends January 1, 2099 at 5:00\s?PM GMT\+5/);
+  assert.equal(store, storeHtml([soon]), "published HTML is stable, so product refreshes don't republish");
+
+  const thumb = renderToStaticMarkup(<PageView doc={newDoc([soon])} data={data} mode="live" thumbnail />);
+  assert.doesNotMatch(thumb, /<script|100vw/);
+  assert.match(thumb, /data-pn-countdown[^>]*style="display:flex/);
+
+  const ended = createBlock("countdown", { endsAt: { at: "2001-01-01T00:00:00.000Z", tz: "" } });
+  assert.equal(storeHtml([ended]).includes("<section"), false);
+  assert.match(editorHtml([ended]), /hidden on your store/);
+
+  assert.ok(Date.parse(daysFromNow(7).at) > Date.now());
+});
+
+test("every template builds a valid page and renders on the store", () => {
+  assert.ok(TEMPLATES.length >= 11);
+  assert.equal(new Set(TEMPLATES.map((t) => t.id)).size, TEMPLATES.length, "template ids are unique");
+  for (const t of TEMPLATES) {
+    const doc = newDoc(t.build());
+    assert.deepEqual(parseDoc(JSON.stringify(doc)).blocks.map((b) => b.type), doc.blocks.map((b) => b.type), t.id);
+    assert.doesNotThrow(() => storeHtml(doc.blocks), t.id);
+  }
 });

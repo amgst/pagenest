@@ -684,7 +684,7 @@ export function Editor({
                     </span>
                   </div>
                 )}
-                <BlockView block={b} accent={doc.accent} data={data} mode={preview ? "live" : "editor"} />
+                <BlockView block={b} accent={doc.accent} data={data} mode={preview ? "live" : "editor"} scripts={false} />
               </div>
             ))}
           </div>

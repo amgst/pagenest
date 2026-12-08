@@ -54,7 +54,11 @@ export type BlockType =
   | "video"
   | "map"
   | "contactForm"
-  | "html";
+  | "html"
+  | "gallery"
+  | "columns"
+  | "logos"
+  | "countdown";
 
 export type Field =
   | { key: string; label: string; kind: "text" | "textarea" | "url" | "image"; help?: string }
@@ -62,6 +66,8 @@ export type Field =
   | { key: string; label: string; kind: "number"; min: number; max: number; step?: number }
   | { key: string; label: string; kind: "products" }
   | { key: string; label: string; kind: "collection" }
+  /** A moment in time: stored as { at: ISO string in UTC, tz: the merchant's IANA time zone }. */
+  | { key: string; label: string; kind: "datetime"; help?: string }
   | {
       key: string;
       label: string;
@@ -79,6 +85,13 @@ export interface BlockDef {
   style?: Partial<BlockStyle>;
   fields: Field[];
 }
+
+const RATIO_OPTIONS = [
+  { value: "square", label: "Square" },
+  { value: "portrait", label: "Portrait (4:5)" },
+  { value: "landscape", label: "Landscape (4:3)" },
+  { value: "wide", label: "Wide (16:9)" },
+];
 
 const yesNo = [
   { value: "yes", label: "Show" },
@@ -416,6 +429,139 @@ export const BLOCKS: BlockDef[] = [
       },
     ],
   },
+  {
+    type: "gallery",
+    label: "Gallery",
+    group: "Basic",
+    defaults: {
+      heading: "",
+      layout: "grid",
+      columns: 3,
+      ratio: "square",
+      items: [{ src: "", alt: "", link: "" }, { src: "", alt: "", link: "" }, { src: "", alt: "", link: "" }],
+    },
+    fields: [
+      { key: "heading", label: "Heading (optional)", kind: "text" },
+      {
+        key: "layout",
+        label: "Layout",
+        kind: "select",
+        options: [
+          { value: "grid", label: "Grid" },
+          { value: "carousel", label: "Carousel (swipe)" },
+        ],
+      },
+      { key: "columns", label: "Images per row", kind: "number", min: 2, max: 6 },
+      { key: "ratio", label: "Image shape", kind: "select", options: RATIO_OPTIONS },
+      {
+        key: "items",
+        label: "Images",
+        kind: "list",
+        itemLabel: "Image",
+        newItem: { src: "", alt: "", link: "" },
+        itemFields: [
+          { key: "src", label: "Image", kind: "image" },
+          { key: "alt", label: "Alt text", kind: "text", help: "Describe the image for screen readers and search engines." },
+          { key: "link", label: "Link (optional)", kind: "url" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "columns",
+    label: "Columns",
+    group: "Basic",
+    defaults: {
+      heading: "Why you'll love it",
+      ratio: "landscape",
+      items: [
+        { image: "", title: "Thoughtfully made", text: "Say what makes this special.", linkLabel: "", link: "" },
+        { image: "", title: "Built to last", text: "Add a detail your customers care about.", linkLabel: "", link: "" },
+        { image: "", title: "Easy to love", text: "Keep each column short and specific.", linkLabel: "", link: "" },
+      ],
+    },
+    style: { align: "center" },
+    fields: [
+      { key: "heading", label: "Heading (optional)", kind: "text" },
+      { key: "ratio", label: "Image shape", kind: "select", options: RATIO_OPTIONS },
+      {
+        key: "items",
+        label: "Columns",
+        kind: "list",
+        itemLabel: "Column",
+        newItem: { image: "", title: "New column", text: "", linkLabel: "", link: "" },
+        itemFields: [
+          { key: "image", label: "Image (optional)", kind: "image" },
+          { key: "title", label: "Title", kind: "text" },
+          { key: "text", label: "Text", kind: "textarea" },
+          { key: "linkLabel", label: "Link label (optional)", kind: "text" },
+          { key: "link", label: "Link", kind: "url" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "logos",
+    label: "Logo list",
+    group: "Marketing",
+    defaults: {
+      heading: "As featured in",
+      height: 40,
+      grayscale: "yes",
+      items: [{ src: "", alt: "", link: "" }, { src: "", alt: "", link: "" }, { src: "", alt: "", link: "" }, { src: "", alt: "", link: "" }],
+    },
+    style: { align: "center", padY: 32 },
+    fields: [
+      { key: "heading", label: "Heading (optional)", kind: "text" },
+      { key: "height", label: "Logo height (px)", kind: "number", min: 20, max: 96, step: 4 },
+      {
+        key: "grayscale",
+        label: "Colors",
+        kind: "select",
+        options: [
+          { value: "yes", label: "Grayscale" },
+          { value: "no", label: "Original" },
+        ],
+      },
+      {
+        key: "items",
+        label: "Logos",
+        kind: "list",
+        itemLabel: "Logo",
+        newItem: { src: "", alt: "", link: "" },
+        itemFields: [
+          { key: "src", label: "Logo", kind: "image" },
+          { key: "alt", label: "Name", kind: "text", help: "Read out by screen readers, e.g. the publication's name." },
+          { key: "link", label: "Link (optional)", kind: "url" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "countdown",
+    label: "Countdown",
+    group: "Marketing",
+    defaults: {
+      heading: "The sale ends soon",
+      text: "",
+      endsAt: { at: "", tz: "" },
+      buttonLabel: "Shop the sale",
+      buttonLink: "/collections/all",
+    },
+    style: { align: "center", bg: "#fff1ed" },
+    fields: [
+      {
+        key: "endsAt",
+        label: "Ends at",
+        kind: "datetime",
+        help: "Use the real end of your offer. When it's reached, the countdown disappears from your store.",
+      },
+      { key: "heading", label: "Heading", kind: "text" },
+      { key: "text", label: "Text", kind: "textarea" },
+      { key: "buttonLabel", label: "Button label", kind: "text" },
+      { key: "buttonLink", label: "Button link", kind: "url" },
+    ],
+  },
 ];
 
 export const BLOCK_MAP = Object.fromEntries(BLOCKS.map((b) => [b.type, b])) as Record<BlockType, BlockDef>;
@@ -553,6 +699,26 @@ export function asItems(v: unknown): Props[] {
   return Array.isArray(v) ? v.filter((x): x is Props => !!x && typeof x === "object") : [];
 }
 
+export interface DateTimeValue {
+  /** ISO 8601 in UTC, or "" when not set. */
+  at: string;
+  /** IANA time zone the merchant picked the time in, used to show the date; "" means UTC. */
+  tz: string;
+}
+
+export function asDateTime(v: unknown): DateTimeValue {
+  const o = (v && typeof v === "object" ? v : {}) as Partial<DateTimeValue>;
+  const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? new Date(o.at).toISOString() : "";
+  return { at, tz: typeof o.tz === "string" ? o.tz : "" };
+}
+
+/** A date `days` from now at 23:59 UTC, for template countdowns the merchant then adjusts. */
+export function daysFromNow(days: number): DateTimeValue {
+  const d = new Date(Date.now() + days * 86_400_000);
+  d.setUTCHours(23, 59, 0, 0);
+  return { at: d.toISOString(), tz: "" };
+}
+
 export function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : typeof v === "number" ? String(v) : fallback;
 }
@@ -595,6 +761,16 @@ export interface Template {
   title: string;
   build: () => Block[];
 }
+
+// Sample measurements for the Size guide template; merchants replace them.
+const SIZE_TABLE = `<table style="width:100%;border-collapse:collapse;text-align:center;font-size:15px">
+<thead><tr style="border-bottom:2px solid #25272d"><th style="padding:10px">Size</th><th style="padding:10px">Chest</th><th style="padding:10px">Waist</th><th style="padding:10px">Hips</th></tr></thead>
+<tbody>
+<tr style="border-bottom:1px solid #e8e9ed"><td style="padding:10px">S</td><td style="padding:10px">34–36</td><td style="padding:10px">28–30</td><td style="padding:10px">35–37</td></tr>
+<tr style="border-bottom:1px solid #e8e9ed"><td style="padding:10px">M</td><td style="padding:10px">38–40</td><td style="padding:10px">32–34</td><td style="padding:10px">39–41</td></tr>
+<tr style="border-bottom:1px solid #e8e9ed"><td style="padding:10px">L</td><td style="padding:10px">42–44</td><td style="padding:10px">36–38</td><td style="padding:10px">43–45</td></tr>
+<tr><td style="padding:10px">XL</td><td style="padding:10px">46–48</td><td style="padding:10px">40–42</td><td style="padding:10px">47–49</td></tr>
+</tbody></table>`;
 
 export const TEMPLATES: Template[] = [
   {
@@ -665,7 +841,140 @@ export const TEMPLATES: Template[] = [
         layout: "centered",
       });
       hero.style = { ...hero.style, bg: "#25272d", color: "#ffffff", align: "center" };
-      return [hero, createBlock("collection", { heading: "", limit: 8 }), createBlock("benefits")];
+      return [
+        hero,
+        createBlock("countdown", { endsAt: daysFromNow(7) }),
+        createBlock("collection", { heading: "", limit: 8 }),
+        createBlock("benefits"),
+      ];
+    },
+  },
+  {
+    id: "comingSoon",
+    name: "Coming soon",
+    description: "Build excitement for a launch and collect sign-ups.",
+    title: "Coming soon",
+    build: () => {
+      const hero = createBlock("hero", {
+        eyebrow: "COMING SOON",
+        heading: "Something new is on its way.",
+        text: "Be the first to know when it lands.",
+        buttonLabel: "",
+        layout: "centered",
+      });
+      hero.style = { ...hero.style, align: "center", padY: 80 };
+      return [
+        hero,
+        createBlock("countdown", { heading: "Launching in", buttonLabel: "", endsAt: daysFromNow(14) }),
+        createBlock("newsletter", { heading: "Get early access", buttonLabel: "Notify me" }),
+      ];
+    },
+  },
+  {
+    id: "lookbook",
+    name: "Lookbook",
+    description: "Show off a collection with a big image gallery.",
+    title: "Lookbook",
+    build: () => [
+      createBlock("hero", {
+        eyebrow: "THE LOOKBOOK",
+        heading: "Styled for the season.",
+        text: "A closer look at the pieces we're loving right now.",
+        buttonLabel: "Shop the look",
+        layout: "centered",
+      }),
+      createBlock("gallery", {
+        columns: 3,
+        ratio: "portrait",
+        items: Array.from({ length: 6 }, () => ({ src: "", alt: "", link: "" })),
+      }),
+      createBlock("imageText", { heading: "Behind the shoot", buttonLabel: "" }),
+      createBlock("products", { heading: "Shop the look", text: "" }),
+    ],
+  },
+  {
+    id: "spotlight",
+    name: "Product spotlight",
+    description: "One product, its best features and answers to common questions.",
+    title: "Product spotlight",
+    build: () => [
+      createBlock("hero", {
+        eyebrow: "MEET THE NEW",
+        heading: "The one you've been waiting for.",
+        text: "Describe the product in a sentence that makes people want it.",
+        buttonLabel: "Buy now",
+      }),
+      createBlock("columns"),
+      createBlock("gallery", { layout: "carousel", columns: 3, ratio: "landscape", heading: "Take a closer look" }),
+      createBlock("products", { heading: "Get yours", text: "" }),
+      createBlock("faq"),
+    ],
+  },
+  {
+    id: "contact",
+    name: "Contact us",
+    description: "Ways to reach you, a contact form and a map.",
+    title: "Contact us",
+    build: () => [
+      createBlock("heading", { text: "Contact us", level: "h1", size: "xl" }),
+      createBlock("columns", {
+        heading: "",
+        items: [
+          { image: "", title: "Email", text: "hello@yourstore.com", linkLabel: "", link: "" },
+          { image: "", title: "Phone", text: "Your phone number", linkLabel: "", link: "" },
+          { image: "", title: "Visit", text: "Your street address", linkLabel: "", link: "" },
+        ],
+      }),
+      createBlock("contactForm", { heading: "Send us a message" }),
+      createBlock("map", { address: "" }),
+    ],
+  },
+  {
+    id: "sizeGuide",
+    name: "Size guide",
+    description: "A measurement table and fit tips.",
+    title: "Size guide",
+    build: () => [
+      createBlock("heading", { text: "Size guide", level: "h1", size: "xl" }),
+      createBlock("text", { text: "Measurements are in inches. If you're between sizes, we recommend sizing up." }),
+      createBlock("html", { code: SIZE_TABLE }),
+      createBlock("faq", {
+        heading: "Fit questions",
+        items: [
+          { q: "How do I measure myself?", a: "Use a soft tape measure and keep it level and snug, but not tight." },
+          { q: "What if it doesn't fit?", a: "Explain your exchange policy here." },
+        ],
+      }),
+    ],
+  },
+  {
+    id: "giftGuide",
+    name: "Gift guide",
+    description: "Curated gift ideas grouped by price or person.",
+    title: "Gift guide",
+    build: () => {
+      const hero = createBlock("hero", {
+        eyebrow: "GIFT GUIDE",
+        heading: "Gifts they'll actually love.",
+        text: "Handpicked ideas for everyone on your list.",
+        buttonLabel: "Start shopping",
+        layout: "centered",
+      });
+      hero.style = { ...hero.style, align: "center" };
+      return [
+        hero,
+        createBlock("columns", {
+          heading: "Shop by budget",
+          items: [
+            { image: "", title: "Under $25", text: "Little things, big smiles.", linkLabel: "Shop", link: "/collections/all" },
+            { image: "", title: "Under $50", text: "Thoughtful and easy to love.", linkLabel: "Shop", link: "/collections/all" },
+            { image: "", title: "Splurge", text: "For someone special.", linkLabel: "Shop", link: "/collections/all" },
+          ],
+        }),
+        createBlock("collection", { heading: "", limit: 8 }),
+        createBlock("newsletter", { heading: "Never miss a gift idea" }),
+      ];
     },
   },
 ];
+

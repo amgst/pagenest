@@ -7,6 +7,7 @@ import {
   asStringArray,
   BLOCK_MAP,
   num,
+  asDateTime,
   str,
   type Block,
   type BlockStyle,
@@ -128,6 +129,29 @@ function FieldControl({
       );
     case "image":
       return <ImageField id={id} label={field.label} value={str(value)} onChange={onChange} api={api} />;
+    case "datetime": {
+      const { at } = asDateTime(value);
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return (
+        <div className="pn-field">
+          <label htmlFor={id}>{field.label}</label>
+          <input
+            id={id}
+            type="datetime-local"
+            value={toLocalInput(at)}
+            // The server renders in its own time zone; the browser shows the merchant's.
+            suppressHydrationWarning
+            onChange={(e) => {
+              const d = new Date(e.target.value);
+              onChange(Number.isNaN(d.getTime()) ? { at: "", tz: "" } : { at: d.toISOString(), tz: zone });
+            }}
+          />
+          <small suppressHydrationWarning>
+            {field.help ? `${field.help} ` : ""}Time zone: {zone}.
+          </small>
+        </div>
+      );
+    }
     case "products":
       return <ProductsField label={field.label} value={asStringArray(value)} onChange={onChange} data={data} api={api} />;
     case "collection":
@@ -144,6 +168,15 @@ function FieldControl({
         />
       );
   }
+}
+
+/** ISO time -> the "YYYY-MM-DDTHH:mm" local time a datetime-local input shows. */
+function toLocalInput(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function ImageField({

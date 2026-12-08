@@ -4,6 +4,7 @@
 // relied on, and <style> tags are not guaranteed to survive in page bodies.
 import type { CSSProperties, ReactNode } from "react";
 import {
+  asDateTime,
   asItems,
   asStringArray,
   num,
@@ -48,6 +49,8 @@ interface Ctx {
   accent: string;
   data: ResolvedData;
   mode: RenderMode;
+  /** Emit small inline scripts (countdown). Off for template thumbnails shown inside the admin. */
+  scripts: boolean;
 }
 
 const WIDTHS = { narrow: 680, normal: 1120, full: 99999 } as const;
@@ -78,14 +81,27 @@ const FULL_BLEED: CSSProperties = { width: "100vw", maxWidth: "100vw", marginLef
 // sliver of scrolling comes back.
 const FULL_BLEED_CSS = "html{overflow-x:clip}";
 
-/** The whole page, as published. */
-export function PageView({ doc, data, mode }: { doc: PageDoc; data: ResolvedData; mode: RenderMode }) {
-  const bleed = doc.fullWidth && mode === "live";
+/**
+ * The whole page, as published. `thumbnail` renders a static miniature for the admin
+ * (template picker): no full-width breakout and no scripts.
+ */
+export function PageView({
+  doc,
+  data,
+  mode,
+  thumbnail = false,
+}: {
+  doc: PageDoc;
+  data: ResolvedData;
+  mode: RenderMode;
+  thumbnail?: boolean;
+}) {
+  const bleed = doc.fullWidth && mode === "live" && !thumbnail;
   return (
     <div data-pagenest="" style={{ width: "100%", boxSizing: "border-box", ...(bleed ? FULL_BLEED : null) }}>
       {bleed && <style dangerouslySetInnerHTML={{ __html: FULL_BLEED_CSS }} />}
       {doc.blocks.map((b) => (
-        <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} />
+        <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} scripts={!thumbnail} />
       ))}
     </div>
   );
@@ -96,14 +112,16 @@ export function BlockView({
   accent,
   data,
   mode,
+  scripts = true,
 }: {
   block: Block;
   accent: string;
   data: ResolvedData;
   mode: RenderMode;
+  scripts?: boolean;
 }) {
   if (block.style.hidden && mode === "live") return null;
-  const ctx: Ctx = { accent, data, mode };
+  const ctx: Ctx = { accent, data, mode, scripts: scripts && mode === "live" };
   const inner = renderInner(block, ctx);
   if (inner === null) return null;
   const s = block.style;
@@ -259,6 +277,73 @@ function EditorHint({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+const RATIOS: Record<string, string> = { square: "1 / 1", portrait: "4 / 5", landscape: "4 / 3", wide: "16 / 9" };
+
+/** `n` columns on wide screens that fall back to fewer (down to one) as space runs out, without media queries. */
+function responsiveColumns(n: number, gap: number, minPx: number): string {
+  return `repeat(auto-fill, minmax(max(${minPx}px, calc((100% - ${gap * (n - 1)}px) / ${n})), 1fr))`;
+}
+
+function Linked({ href, children }: { href: string; children: ReactNode }) {
+  const link = href.trim();
+  return link ? (
+    <a href={safeHref(link)} style={{ display: "block", color: "inherit" }}>
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
+}
+
+function justify(align: string): CSSProperties["justifyContent"] {
+  return align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start";
+}
+
+// ---------- countdown ----------
+
+const UNITS = [
+  ["d", "Days", 86_400_000],
+  ["h", "Hours", 3_600_000],
+  ["m", "Minutes", 60_000],
+  ["s", "Seconds", 1_000],
+] as const;
+
+function splitDuration(ms: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  let rest = Math.max(0, ms);
+  for (const [key, , size] of UNITS) {
+    out[key] = Math.floor(rest / size);
+    rest -= out[key] * size;
+  }
+  return out;
+}
+
+function formatEnd(iso: string, tz: string): string {
+  const opts: Intl.DateTimeFormatOptions = {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  };
+  try {
+    return new Intl.DateTimeFormat("en", { ...opts, timeZone: tz || "UTC" }).format(new Date(iso));
+  } catch {
+    return new Intl.DateTimeFormat("en", { ...opts, timeZone: "UTC" }).format(new Date(iso));
+  }
+}
+
+// Runs on the storefront: shows the digits (hidden until then, so a page without scripts never shows
+// stale numbers), ticks every second, and hides the section once the end time has passed.
+const COUNTDOWN_JS =
+  "(function(s){var e=s.previousElementSibling,t=Date.parse(e.getAttribute('data-pn-countdown')),c=e.closest('section')||e;" +
+  "function f(n){return(n<10?'0':'')+n}" +
+  "function u(){var r=t-Date.now();if(!(r>0)){c.style.display='none';return}" +
+  "var v={d:Math.floor(r/864e5),h:Math.floor(r/36e5)%24,m:Math.floor(r/6e4)%60,s:Math.floor(r/1e3)%60};" +
+  "for(var k in v){var n=e.querySelector('[data-u='+k+']');if(n)n.textContent=f(v[k])}" +
+  "e.style.display='flex';setTimeout(u,1000-Date.now()%1000)}u()})(document.currentScript)";
 
 const twoCol: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 40, alignItems: "center" };
 const col: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
@@ -697,6 +782,227 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
 
     case "html":
       return <div dangerouslySetInnerHTML={{ __html: str(p.code) }} />;
+
+    case "gallery": {
+      const all = asItems(p.items);
+      const items = ctx.mode === "live" ? all.filter((it) => safeImageSrc(str(it.src))) : all;
+      if (!items.length) {
+        return ctx.mode === "live" ? null : <EditorHint>Add images in the settings panel.</EditorHint>;
+      }
+      const cols = Math.min(6, Math.max(2, Math.round(num(p.columns, 3))));
+      const ratio = RATIOS[str(p.ratio)] ?? RATIOS.square;
+      const gap = 12;
+      const carousel = str(p.layout) === "carousel";
+      const tiles = items.map((it, i) => (
+        <div
+          key={i}
+          style={carousel ? { flex: `0 0 max(220px, calc((100% - ${gap * (cols - 1)}px) / ${cols}))`, scrollSnapAlign: "start" } : undefined}
+        >
+          <Linked href={str(it.link)}>
+            <Img src={str(it.src)} alt={str(it.alt)} ratio={ratio} radius={10} />
+          </Linked>
+        </div>
+      ));
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          <div
+            style={
+              carousel
+                ? {
+                    display: "flex",
+                    gap,
+                    overflowX: "auto",
+                    scrollSnapType: "x mandatory",
+                    paddingBottom: 8,
+                    marginTop: str(p.heading) ? 20 : 0,
+                    WebkitOverflowScrolling: "touch",
+                  }
+                : {
+                    display: "grid",
+                    gridTemplateColumns: responsiveColumns(cols, gap, 140),
+                    gap,
+                    marginTop: str(p.heading) ? 20 : 0,
+                  }
+            }
+          >
+            {tiles}
+          </div>
+        </>
+      );
+    }
+
+    case "columns": {
+      const items = asItems(p.items);
+      const ratio = RATIOS[str(p.ratio)] ?? RATIOS.landscape;
+      return (
+        <>
+          {str(p.heading) && <H>{str(p.heading)}</H>}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
+              gap: 28,
+              marginTop: str(p.heading) ? 24 : 0,
+            }}
+          >
+            {items.map((it, i) => (
+              <div key={i}>
+                {safeImageSrc(str(it.image)) && (
+                  <div style={{ marginBottom: 16 }}>
+                    <Img src={str(it.image)} alt={str(it.title)} ratio={ratio} radius={12} />
+                  </div>
+                )}
+                {str(it.title) && (
+                  <H level="h3" size="s">
+                    {str(it.title)}
+                  </H>
+                )}
+                <Paragraphs text={str(it.text)} />
+                {str(it.linkLabel).trim() && (
+                  <a href={safeHref(str(it.link))} style={{ color: ctx.accent, fontWeight: 600, textDecoration: "none" }}>
+                    {str(it.linkLabel)} →
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      );
+    }
+
+    case "logos": {
+      const all = asItems(p.items);
+      const items = ctx.mode === "live" ? all.filter((it) => safeImageSrc(str(it.src))) : all;
+      if (!items.length) {
+        return ctx.mode === "live" ? null : <EditorHint>Add logos in the settings panel.</EditorHint>;
+      }
+      const height = num(p.height, 40);
+      const gray = str(p.grayscale) !== "no";
+      return (
+        <>
+          {str(p.heading) && (
+            <div style={{ fontSize: 13, letterSpacing: 1.4, fontWeight: 700, textTransform: "uppercase", opacity: 0.6, marginBottom: 20 }}>
+              {str(p.heading)}
+            </div>
+          )}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: justify(block.style.align), gap: "24px 48px" }}>
+            {items.map((it, i) => {
+              const src = safeImageSrc(str(it.src));
+              const logo = src ? (
+                <img
+                  src={src}
+                  alt={str(it.alt)}
+                  loading="lazy"
+                  style={{
+                    display: "block",
+                    height,
+                    width: "auto",
+                    maxWidth: 180,
+                    objectFit: "contain",
+                    filter: gray ? "grayscale(1)" : undefined,
+                    opacity: gray ? 0.75 : 1,
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    height,
+                    width: height * 3,
+                    borderRadius: 8,
+                    background: "rgba(127,127,127,.14)",
+                    display: "grid",
+                    placeItems: "center",
+                    fontSize: 12,
+                    opacity: 0.7,
+                  }}
+                >
+                  Logo
+                </div>
+              );
+              const link = str(it.link).trim();
+              return link ? (
+                <a key={i} href={safeHref(link)}>
+                  {logo}
+                </a>
+              ) : (
+                <div key={i}>{logo}</div>
+              );
+            })}
+          </div>
+        </>
+      );
+    }
+
+    case "countdown": {
+      const { at, tz } = asDateTime(p.endsAt);
+      const heading = str(p.heading) && <H>{str(p.heading)}</H>;
+      if (!at) {
+        return ctx.mode === "live" ? null : (
+          <>
+            {heading}
+            <EditorHint>Choose when your offer ends in the settings panel.</EditorHint>
+          </>
+        );
+      }
+      const left = Date.parse(at) - Date.now();
+      if (left <= 0 && ctx.mode === "live") return null;
+      const live = ctx.mode === "live";
+      // On the storefront the script fills in the digits. Until it runs they stay hidden, so a page whose
+      // scripts are blocked never shows stale numbers, and the published HTML doesn't change every second.
+      // Elsewhere (editor, preview, thumbnails) the time left is drawn once.
+      const ticking = ctx.scripts;
+      const parts = ticking ? { d: 0, h: 0, m: 0, s: 0 } : splitDuration(left);
+      return (
+        <>
+          {heading}
+          {str(p.text) && <Paragraphs text={str(p.text)} />}
+          {!live && left <= 0 && (
+            <div style={{ margin: "8px 0 16px" }}>
+              <EditorHint>This countdown has ended, so it&apos;s hidden on your store.</EditorHint>
+            </div>
+          )}
+          <div
+            data-pn-countdown={at}
+            role="timer"
+            style={{
+              display: ticking ? "none" : "flex",
+              flexWrap: "wrap",
+              gap: 12,
+              justifyContent: justify(block.style.align),
+              margin: "16px 0 8px",
+            }}
+          >
+            {UNITS.map(([key, label]) => (
+              <div
+                key={key}
+                style={{
+                  minWidth: 76,
+                  padding: "14px 10px",
+                  borderRadius: 12,
+                  background: "rgba(127,127,127,.12)",
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  data-u={key}
+                  suppressHydrationWarning
+                  style={{ fontSize: 34, fontWeight: 700, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}
+                >
+                  {String(parts[key]).padStart(2, "0")}
+                </div>
+                <div style={{ fontSize: 12, marginTop: 6, opacity: 0.7, textTransform: "uppercase", letterSpacing: 1 }}>
+                  {label}
+                </div>
+              </div>
+            ))}
+          </div>
+          {ticking && <script dangerouslySetInnerHTML={{ __html: COUNTDOWN_JS }} />}
+          <p style={{ fontSize: 14, opacity: 0.7, margin: "8px 0 0" }}>Ends {formatEnd(at, tz)}</p>
+          <Button label={str(p.buttonLabel)} href={str(p.buttonLink)} accent={ctx.accent} />
+        </>
+      );
+    }
 
     default:
       return null;
