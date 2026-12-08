@@ -107,7 +107,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     return { ok: true as const, intent, meta: toMeta(updated), handle: updated.handle ?? "", savedAt: Date.now() };
   } catch (err) {
     if (err instanceof PublishError) {
-      return { ok: false as const, intent, error: `Shopify rejected the page: ${err.message}` };
+      return { ok: false as const, intent, error: err.message };
     }
     console.error(`PageNest: ${intent} failed for ${page.id}`, err);
     if (isAccessDenied(err)) return { ok: false as const, intent, error: ACCESS_DENIED_MESSAGE };

@@ -5,6 +5,7 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { SUPPORT_EMAIL } from "../components/PublicPage";
 import { ACCESS_DENIED_MESSAGE, getShopInfo, isAccessDenied } from "../lib/shopify-data.server";
 import { deleteShopifyPage, publishPage, PublishError, unpublishPage } from "../lib/publish.server";
 
@@ -78,7 +79,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return { ok: false, intent, message: "Unknown action" };
     }
   } catch (err) {
-    if (err instanceof PublishError) return { ok: false, intent, message: `Shopify rejected the page: ${err.message}` };
+    if (err instanceof PublishError) return { ok: false, intent, message: err.message };
     console.error(`PageNest: ${intent} failed`, err);
     if (isAccessDenied(err)) return { ok: false, intent, message: ACCESS_DENIED_MESSAGE };
     return { ok: false, intent, message: "Something went wrong. Please try again." };
@@ -263,6 +264,16 @@ export default function PagesIndex() {
           <s-list-item>Product sections update automatically when prices, images or stock change.</s-list-item>
           <s-list-item>Add a published page to your menu from Online Store › Navigation.</s-list-item>
         </s-unordered-list>
+      </s-section>
+
+      <s-section heading="Need help?" slot="aside">
+        <s-paragraph>
+          Questions, feedback or a page that won&apos;t publish? Email{" "}
+          <s-link href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</s-link>.
+        </s-paragraph>
+        <s-link href="/privacy" target="_blank">
+          Privacy policy
+        </s-link>
       </s-section>
     </s-page>
   );

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Page } from "@prisma/client";
 import prisma from "../db.server";
 import { PageView, type ResolvedData } from "../editor/render";
-import { parseDoc, type PageDoc } from "../editor/schema";
+import { findSampleTestimonial, parseDoc, SAMPLE_TESTIMONIAL_MESSAGE, type PageDoc } from "../editor/schema";
 import { gql, refsFor, resolveDoc, type Admin } from "./shopify-data.server";
 
 export function renderBody(doc: PageDoc, data: ResolvedData): string {
@@ -19,6 +19,7 @@ interface UserError {
   code?: string | null;
 }
 
+/** A publish that failed for a reason the merchant can fix; `message` is shown to them as is. */
 export class PublishError extends Error {}
 
 function seoMetafields(doc: PageDoc) {
@@ -65,7 +66,7 @@ const DELETE = `#graphql
 const isNotFound = (errors: UserError[]) =>
   errors.some((e) => e.code === "NOT_FOUND" || /not (be )?found|does not exist/i.test(e.message));
 
-const describe = (errors: UserError[]) => errors.map((e) => e.message).join("; ");
+const describe = (errors: UserError[]) => `Shopify rejected the page: ${errors.map((e) => e.message).join("; ")}`;
 
 /**
  * Render the page with live product data and push it to the Online Store.
@@ -80,6 +81,8 @@ export async function publishPage(
 ): Promise<Page> {
   const content = refreshOnly ? page.publishedContent ?? page.content : page.content;
   const doc = parseDoc(content);
+  // A refresh re-renders what is already live, so only a merchant's publish is checked here.
+  if (!refreshOnly && findSampleTestimonial(doc)) throw new PublishError(SAMPLE_TESTIMONIAL_MESSAGE);
   const data = await resolveDoc(admin, doc);
   const body = renderBody(doc, data);
   const metafields = seoMetafields(doc);

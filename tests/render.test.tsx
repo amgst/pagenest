@@ -6,6 +6,7 @@ import { PageView, type ResolvedData } from "../app/editor/render";
 import {
   collectRefs,
   createBlock,
+  findSampleTestimonial,
   newDoc,
   parseDoc,
   safeHref,
@@ -113,4 +114,24 @@ test("helpers", () => {
   assert.equal(videoEmbedUrl("https://youtu.be/dQw4w9WgXcQ"), "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
   assert.equal(videoEmbedUrl("https://vimeo.com/76979871"), "https://player.vimeo.com/video/76979871");
   assert.equal(videoEmbedUrl("https://example.com"), null);
+});
+
+test("sample testimonials are caught so they can't be published as real reviews", () => {
+  const fresh = newDoc([createBlock("hero"), createBlock("testimonials")]);
+  assert.ok(findSampleTestimonial(fresh), "a new Testimonials section holds sample text");
+
+  // Drafts created from older templates contain the earlier, realistic-looking samples.
+  const legacy = createBlock("testimonials", {
+    items: [{ quote: "Customer service went above and beyond. Highly recommend.", author: "Sam R." }],
+  });
+  assert.ok(findSampleTestimonial(newDoc([legacy])));
+
+  const real = createBlock("testimonials", { items: [{ quote: "Love my new mug!", author: "Dana" }] });
+  assert.equal(findSampleTestimonial(newDoc([real])), null);
+  assert.equal(findSampleTestimonial(newDoc([createBlock("hero")])), null);
+
+  for (const t of TEMPLATES) {
+    const hasTestimonials = t.build().some((b) => b.type === "testimonials");
+    assert.equal(Boolean(findSampleTestimonial(newDoc(t.build()))), hasTestimonials, t.id);
+  }
 });

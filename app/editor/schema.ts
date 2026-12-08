@@ -80,6 +80,10 @@ const yesNo = [
   { value: "no", label: "Hide" },
 ];
 
+// Placeholder testimonial text. Declared before BLOCKS, which uses it.
+const SAMPLE_QUOTE = "Replace this with a real review from one of your customers.";
+const SAMPLE_AUTHOR = "Customer name";
+
 export const BLOCKS: BlockDef[] = [
   {
     type: "heading",
@@ -293,10 +297,12 @@ export const BLOCKS: BlockDef[] = [
     group: "Engagement",
     defaults: {
       heading: "What customers say",
+      // Placeholders, never realistic reviews: publishing is blocked until they are replaced
+      // (Shopify App Store rule 1.1.4, no fabricated reviews). See findSampleTestimonial().
       items: [
-        { quote: "Beautiful quality and it arrived so fast. I'm already planning my next order!", author: "Amira K." },
-        { quote: "The nicest packaging I've ever received. It felt like opening a gift.", author: "Jordan P." },
-        { quote: "Customer service went above and beyond. Highly recommend.", author: "Sam R." },
+        { quote: SAMPLE_QUOTE, author: SAMPLE_AUTHOR },
+        { quote: SAMPLE_QUOTE, author: SAMPLE_AUTHOR },
+        { quote: SAMPLE_QUOTE, author: SAMPLE_AUTHOR },
       ],
     },
     style: { bg: "#faf7f5", align: "center" },
@@ -307,7 +313,7 @@ export const BLOCKS: BlockDef[] = [
         label: "Testimonials",
         kind: "list",
         itemLabel: "Testimonial",
-        newItem: { quote: "A lovely review.", author: "Customer" },
+        newItem: { quote: SAMPLE_QUOTE, author: SAMPLE_AUTHOR },
         itemFields: [
           { key: "quote", label: "Quote", kind: "textarea" },
           { key: "author", label: "Author", kind: "text" },
@@ -438,6 +444,37 @@ export function createBlock(type: BlockType, overrides: Props = {}): Block {
     style: { ...DEFAULT_STYLE, ...def.style },
   };
 }
+
+// ---------- Sample testimonials ----------
+
+/** Sample quotes shipped by this and earlier versions; drafts made from old templates still contain them. */
+const SAMPLE_QUOTES = new Set(
+  [
+    SAMPLE_QUOTE,
+    "Beautiful quality and it arrived so fast. I'm already planning my next order!",
+    "The nicest packaging I've ever received. It felt like opening a gift.",
+    "Customer service went above and beyond. Highly recommend.",
+    "A lovely review.",
+  ].map((q) => q.toLowerCase()),
+);
+
+/**
+ * The first testimonial that is still sample text, or null. Pages with sample reviews must not
+ * go live: shoppers would read invented reviews as real ones.
+ */
+export function findSampleTestimonial(doc: PageDoc): { blockId: string; quote: string } | null {
+  for (const block of doc.blocks) {
+    if (block.type !== "testimonials") continue;
+    for (const item of asItems(block.props.items)) {
+      const quote = str(item.quote).trim();
+      if (SAMPLE_QUOTES.has(quote.toLowerCase())) return { blockId: block.id, quote };
+    }
+  }
+  return null;
+}
+
+export const SAMPLE_TESTIMONIAL_MESSAGE =
+  "Replace the sample testimonials with real reviews from your customers (or remove the Testimonials section) before publishing.";
 
 export function cloneBlock(block: Block): Block {
   return { ...structuredClone(block), id: newId() };
