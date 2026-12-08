@@ -6,7 +6,7 @@ import prisma from "../db.server";
 import { Editor, type PageMeta } from "../editor/Editor";
 import { EMPTY_DATA, type ResolvedData } from "../editor/render";
 import { parseDoc, toHandle } from "../editor/schema";
-import { getShopInfo, resolveDoc } from "../lib/shopify-data.server";
+import { ACCESS_DENIED_MESSAGE, getShopInfo, isAccessDenied, resolveDoc } from "../lib/shopify-data.server";
 import { publishPage, PublishError, unpublishPage } from "../lib/publish.server";
 import editorStyles from "../editor/editor.css?url";
 
@@ -110,6 +110,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       return { ok: false as const, intent, error: `Shopify rejected the page: ${err.message}` };
     }
     console.error(`PageNest: ${intent} failed for ${page.id}`, err);
+    if (isAccessDenied(err)) return { ok: false as const, intent, error: ACCESS_DENIED_MESSAGE };
     return { ok: false as const, intent, error: "Something went wrong talking to Shopify. Please try again." };
   }
 };

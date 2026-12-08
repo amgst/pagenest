@@ -5,7 +5,7 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { getShopInfo } from "../lib/shopify-data.server";
+import { ACCESS_DENIED_MESSAGE, getShopInfo, isAccessDenied } from "../lib/shopify-data.server";
 import { deleteShopifyPage, publishPage, PublishError, unpublishPage } from "../lib/publish.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -80,6 +80,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   } catch (err) {
     if (err instanceof PublishError) return { ok: false, intent, message: `Shopify rejected the page: ${err.message}` };
     console.error(`PageNest: ${intent} failed`, err);
+    if (isAccessDenied(err)) return { ok: false, intent, message: ACCESS_DENIED_MESSAGE };
     return { ok: false, intent, message: "Something went wrong. Please try again." };
   }
 };

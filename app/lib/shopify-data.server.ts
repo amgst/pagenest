@@ -16,6 +16,17 @@ export async function gql<T = any>(admin: Admin, query: string, variables?: Reco
   return json.data as T;
 }
 
+/**
+ * True when Shopify refused a call because the app lacks an access scope, e.g. the store
+ * installed an older version of the app and hasn't approved the current scopes yet.
+ */
+export function isAccessDenied(err: unknown): boolean {
+  return err instanceof Error && /access denied/i.test(err.message);
+}
+
+export const ACCESS_DENIED_MESSAGE =
+  "PageNest is missing a permission it needs for this. Reopen the app from your Shopify admin, approve the requested access, then try again.";
+
 const RESOLVE_QUERY = `#graphql
   query PageNestResolve($ids: [ID!]!) {
     nodes(ids: $ids) {

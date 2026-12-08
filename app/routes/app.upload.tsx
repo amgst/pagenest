@@ -2,6 +2,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { uploadImage, UploadError } from "../lib/files.server";
+import { ACCESS_DENIED_MESSAGE, isAccessDenied } from "../lib/shopify-data.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { admin } = await authenticate.admin(request);
@@ -14,7 +15,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const url = await uploadImage(admin, file, String(form.get("alt") ?? ""));
     return Response.json({ url });
   } catch (err) {
-    const message = err instanceof UploadError ? err.message : "Upload failed. Please try again.";
+    const message =
+      err instanceof UploadError
+        ? err.message
+        : isAccessDenied(err)
+          ? ACCESS_DENIED_MESSAGE
+          : "Upload failed. Please try again.";
     if (!(err instanceof UploadError)) console.error("PageNest upload failed", err);
     return Response.json({ error: message }, { status: 400 });
   }
