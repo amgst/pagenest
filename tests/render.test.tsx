@@ -135,3 +135,20 @@ test("sample testimonials are caught so they can't be published as real reviews"
     assert.equal(Boolean(findSampleTestimonial(newDoc(t.build()))), hasTestimonials, t.id);
   }
 });
+
+test("full width pages break out of the theme's column on the storefront only", () => {
+  const doc = newDoc([createBlock("heading")]);
+  assert.equal(doc.fullWidth, true, "new pages are full width");
+  assert.equal(parseDoc(JSON.stringify({ blocks: [] })).fullWidth, true, "pages saved before the setting stay full width");
+  assert.equal(parseDoc(JSON.stringify({ fullWidth: false, blocks: [] })).fullWidth, false);
+
+  const live = renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" />);
+  assert.match(live, /width:100vw/);
+  assert.match(live, /<style>html\{overflow-x:clip\}<\/style>/);
+
+  const editor = renderToStaticMarkup(<PageView doc={doc} data={data} mode="editor" />);
+  assert.doesNotMatch(editor, /100vw|<style>/, "the editor canvas is already full width");
+
+  const boxed = renderToStaticMarkup(<PageView doc={{ ...doc, fullWidth: false }} data={data} mode="live" />);
+  assert.doesNotMatch(boxed, /100vw|<style>/);
+});

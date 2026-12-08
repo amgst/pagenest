@@ -70,10 +70,20 @@ export function formatMoney(amount: string, currency: string): string {
   }
 }
 
+// Full width on the storefront: the page breaks out of the theme's content column to span the window.
+// This assumes the column is centred, which is how themes lay out page content.
+const FULL_BLEED: CSSProperties = { width: "100vw", maxWidth: "100vw", marginLeft: "calc(50% - 50vw)" };
+// 100vw includes the vertical scrollbar on Windows, which would add a few pixels of sideways scrolling.
+// `clip` (unlike `hidden`) leaves sticky theme headers working. If a theme strips the tag, only that
+// sliver of scrolling comes back.
+const FULL_BLEED_CSS = "html{overflow-x:clip}";
+
 /** The whole page, as published. */
 export function PageView({ doc, data, mode }: { doc: PageDoc; data: ResolvedData; mode: RenderMode }) {
+  const bleed = doc.fullWidth && mode === "live";
   return (
-    <div data-pagenest="" style={{ width: "100%", boxSizing: "border-box" }}>
+    <div data-pagenest="" style={{ width: "100%", boxSizing: "border-box", ...(bleed ? FULL_BLEED : null) }}>
+      {bleed && <style dangerouslySetInnerHTML={{ __html: FULL_BLEED_CSS }} />}
       {doc.blocks.map((b) => (
         <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} />
       ))}

@@ -553,6 +553,17 @@ export function PagePanel({
         </small>
       </div>
       <ColorField id="pn-accent" label="Accent color (buttons, highlights)" value={doc.accent} onChange={(v) => onDoc({ accent: v }, "accent")} />
+      <div className="pn-field">
+        <label className="pn-check">
+          <input type="checkbox" checked={doc.fullWidth} onChange={(e) => onDoc({ fullWidth: e.target.checked })} />
+          Full width
+        </label>
+        <small>
+          {doc.fullWidth
+            ? "Sections stretch across the whole screen on your store."
+            : "Sections stay inside your theme's page column."}
+        </small>
+      </div>
 
       <h4 className="pn-subhead">Search engine listing</h4>
       <div className="pn-serp">

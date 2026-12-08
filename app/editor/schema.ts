@@ -28,6 +28,11 @@ export interface PageDoc {
   /** Search engine title and description; empty means Shopify's defaults. */
   seoTitle: string;
   seoDescription: string;
+  /**
+   * Stretch sections across the whole browser window on the storefront. Themes put page content in a
+   * narrow column; without this, sections are only as wide as that column.
+   */
+  fullWidth: boolean;
   blocks: Block[];
 }
 
@@ -495,6 +500,7 @@ export function parseDoc(json: string | null | undefined): PageDoc {
     accent: isHexColor(obj.accent) ? obj.accent : DEFAULT_ACCENT,
     seoTitle: str(obj.seoTitle),
     seoDescription: str(obj.seoDescription),
+    fullWidth: obj.fullWidth !== false, // on unless turned off, including pages saved before the setting existed
     blocks: blocks
       .filter((b): b is Block => !!b && typeof b === "object" && (b as Block).type in BLOCK_MAP)
       .map((b) => ({
@@ -507,7 +513,7 @@ export function parseDoc(json: string | null | undefined): PageDoc {
 }
 
 export function newDoc(blocks: Block[] = []): PageDoc {
-  return { version: 1, accent: DEFAULT_ACCENT, seoTitle: "", seoDescription: "", blocks };
+  return { version: 1, accent: DEFAULT_ACCENT, seoTitle: "", seoDescription: "", fullWidth: true, blocks };
 }
 
 /** Turn a title into a URL handle the way Shopify does (lowercase, dashes). */
