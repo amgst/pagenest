@@ -93,6 +93,15 @@ const THEME_TITLE =
 // Everything between the theme's main area and the page content.
 const PAGE_WRAPPERS = ":is(main,[role=main]):has([data-pagenest]),:is(main,[role=main]) :has([data-pagenest])";
 
+/**
+ * Rules that hide the theme's header, footer and page title. Published twice: inside the page body,
+ * and as a page metafield the PageNest app embed puts in <head>, where it applies before the theme's
+ * header is drawn (no flash) and doesn't depend on :has().
+ */
+export function themeLayoutCss(doc: PageDoc): string {
+  return themeLayoutRules(doc).join("");
+}
+
 function themeLayoutRules(doc: PageDoc): string[] {
   const rules: string[] = [];
   const none = "{display:none!important}";

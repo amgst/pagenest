@@ -16,6 +16,13 @@ use_legacy_install_flow = false
 [auth]
 redirect_urls = [ "https://page-next.wbify.com/auth/callback" ]
 
+# Per-page settings read by the PageNest app embed (extensions/pagenest-theme): { "css": "..." } that hides
+# the theme's header, footer and title. Merchants can view but not edit it, as it is output as CSS.
+[page.metafields.app.layout]
+type = "json"
+name = "PageNest layout"
+description = "Written by PageNest when the page is published. Edit the page in PageNest to change it."
+
 [webhooks]
 api_version = "2026-10"
 

@@ -738,11 +738,16 @@ function ProductGrid({ products, ctx, addToCart }: { products: ProductCard[]; ct
   );
 }
 
+const ADD_TO_CART = "Add to cart";
+const SOLD_OUT = "Sold out";
+
 function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCart: boolean }) {
   const url = `/products/${p.handle}`;
   const onSale = p.compareAtPrice && Number(p.compareAtPrice) > Number(p.price);
+  // data-pn-* hooks let the PageNest app embed swap in current prices and stock on the storefront.
+  const live = ctx.mode === "live";
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }} data-pn-product={live && p.handle ? p.handle : undefined}>
       <a href={url} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
         {p.image ? (
           <img
@@ -764,11 +769,17 @@ function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCar
         <div style={{ fontWeight: 600, marginTop: 10, lineHeight: 1.35 }}>{p.title}</div>
       </a>
       <div style={{ fontSize: 15 }}>
-        <span style={{ color: onSale ? ctx.accent : "inherit", fontWeight: onSale ? 600 : 400 }}>
+        <span
+          style={{ color: onSale ? ctx.accent : "inherit", fontWeight: onSale ? 600 : 400 }}
+          data-pn-price={live ? "" : undefined}
+          data-pn-sale-color={live ? ctx.accent : undefined}
+        >
           {formatMoney(p.price, p.currency)}
         </span>
-        {onSale && (
-          <s style={{ opacity: 0.55, marginLeft: 8 }}>{formatMoney(p.compareAtPrice!, p.currency)}</s>
+        {(onSale || live) && (
+          <s style={{ opacity: 0.55, marginLeft: 8 }} hidden={!onSale} data-pn-compare={live ? "" : undefined}>
+            {onSale ? formatMoney(p.compareAtPrice!, p.currency) : ""}
+          </s>
         )}
         {ctx.mode === "editor" && p.status !== "ACTIVE" && (
           <span style={{ marginLeft: 8, fontSize: 11, background: "#eee", borderRadius: 4, padding: "2px 6px" }}>
@@ -783,6 +794,8 @@ function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCar
           <button
             type="submit"
             disabled={!p.available}
+            data-pn-label={live ? ADD_TO_CART : undefined}
+            data-pn-sold-out={live ? SOLD_OUT : undefined}
             style={{
               width: "100%",
               padding: "10px 14px",
@@ -796,7 +809,7 @@ function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCar
               opacity: p.available ? 1 : 0.5,
             }}
           >
-            {p.available ? "Add to cart" : "Sold out"}
+            {p.available ? ADD_TO_CART : SOLD_OUT}
           </button>
         </form>
       )}

@@ -1,9 +1,11 @@
 // Run with `npm test`: bundles with esbuild, then runs node's test runner.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PageView, type ResolvedData } from "../app/editor/render";
-import { pageCss } from "../app/editor/styles";
+import { pageCss, themeLayoutCss } from "../app/editor/styles";
 import {
   collectRefs,
   asDateTime,
@@ -425,4 +427,83 @@ test("section search matches names, categories and element types", () => {
   assert.ok(searchSections("dark").length >= 5);
   assert.ok(searchSections("faqs").every((s) => s.category === "faq"));
   assert.ok(searchSections("countdown").some((s) => s.id === "sales-countdown"));
+});
+
+// ---------- PageNest app embed (extensions/pagenest-theme) ----------
+
+test("published product tiles carry the hooks the app embed updates; the editor's don't", () => {
+  const html = storeHtml([createBlock("products", { productIds: [P1] })]);
+  assert.match(html, /data-pn-product="product-1"/);
+  assert.match(html, /data-pn-price="" data-pn-sale-color="#e94d59"/);
+  assert.match(html, /<s [^>]*hidden="" data-pn-compare=""><\/s>/, "an empty, hidden compare-at price the embed can fill");
+  assert.match(html, /data-pn-label="Add to cart" data-pn-sold-out="Sold out"/);
+  assert.doesNotMatch(editorHtml([createBlock("products", { productIds: [P1] })]), /data-pn-(product|price|compare)/);
+});
+
+test("the theme layout CSS goes to the app embed, and stays in the page body as a fallback", () => {
+  assert.equal(themeLayoutCss(newDoc([createBlock("text")])), "", "nothing hidden, nothing to apply");
+  const doc = { ...newDoc([createBlock("text")]), hideThemeHeader: true };
+  const css = themeLayoutCss(doc);
+  assert.match(css, /#shopify-section-header[^{]*\{display:none!important\}/);
+  assert.doesNotMatch(css, /footer/);
+  assert.ok(pageCss(doc, "live").includes(css));
+
+  // publish.server writes { css } to the $app "layout" page metafield, declared in shopify.app.toml.
+  const embed = readFileSync("extensions/pagenest-theme/blocks/pagenest.liquid", "utf8");
+  assert.match(embed, /page\.metafields\['\$app'\]\.layout\.value\.css/);
+  assert.match(embed, /"target": "head"/);
+  assert.match(readFileSync("shopify.app.toml", "utf8"), /\[page\.metafields\.app\.layout\]\s+type = "json"/);
+});
+
+test("the app embed script refreshes price, sale price and stock, and hides products that are gone", async () => {
+  // Just enough DOM for the script: elements with attributes, style and the properties it sets.
+  const el = (attrs: Record<string, string> = {}) => ({
+    attrs,
+    style: {} as Record<string, string>,
+    textContent: "",
+    hidden: false,
+    value: "",
+    disabled: false,
+    getAttribute: (n: string) => attrs[n] ?? null,
+  });
+  const tile = (handle: string) => {
+    const parts: Record<string, ReturnType<typeof el>> = {
+      "[data-pn-price]": el({ "data-pn-sale-color": "#e94d59" }),
+      "[data-pn-compare]": { ...el(), hidden: true },
+      "input[name=id]": el(),
+      "button[type=submit]": el({ "data-pn-label": "Add to cart", "data-pn-sold-out": "Sold out" }),
+    };
+    return { ...el({ "data-pn-product": handle }), parts, querySelector: (sel: string) => parts[sel] ?? null };
+  };
+  const live = tile("tee");
+  const gone = tile("old-mug");
+  const requested: string[] = [];
+  const products: Record<string, object> = {
+    tee: {
+      variants: [
+        { id: 1, available: false, price: 1000, compare_at_price: null },
+        { id: 2, available: true, price: 2500, compare_at_price: 4000 },
+      ],
+    },
+  };
+  const fetch = (url: string) => {
+    requested.push(url);
+    const handle = url.match(/products\/(.+)\.js$/)![1];
+    const p = products[handle];
+    return Promise.resolve({ ok: !!p, status: p ? 200 : 404, json: () => Promise.resolve(p) });
+  };
+  const window = { fetch, Shopify: { currency: { active: "EUR" }, routes: { root: "/fr/" } } };
+  const document = { documentElement: { lang: "en" }, querySelectorAll: () => [live, gone] };
+  runInNewContext(readFileSync("extensions/pagenest-theme/assets/pagenest-live.js", "utf8"), { window, document, fetch, Intl, encodeURIComponent });
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.deepEqual(requested, ["/fr/products/tee.js", "/fr/products/old-mug.js"]);
+  assert.equal(live.parts["[data-pn-price]"].textContent, "€25.00", "first available variant, shopper's currency");
+  assert.equal(live.parts["[data-pn-price]"].style.color, "#e94d59");
+  assert.equal(live.parts["[data-pn-compare]"].textContent, "€40.00");
+  assert.equal(live.parts["[data-pn-compare]"].hidden, false);
+  assert.equal(String(live.parts["input[name=id]"].value), "2");
+  assert.equal(live.parts["button[type=submit]"].disabled, false);
+  assert.equal(live.parts["button[type=submit]"].textContent, "Add to cart");
+  assert.equal(gone.style.display, "none");
 });

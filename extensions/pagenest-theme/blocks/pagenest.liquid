@@ -1,0 +1,16 @@
+{%- assign pagenest_css = page.metafields['$app'].layout.value.css -%}
+{%- if pagenest_css != blank -%}
+  <style data-pagenest-layout>{{ pagenest_css | remove: '<' }}</style>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "PageNest",
+  "target": "head",
+  "javascript": "pagenest-live.js",
+  "enabled_on": {
+    "templates": ["page"]
+  },
+  "settings": []
+}
+{% endschema %}

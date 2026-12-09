@@ -5,6 +5,7 @@ import type { Page } from "@prisma/client";
 import prisma from "../db.server";
 import { PageView, type ResolvedData } from "../editor/render";
 import { findSampleTestimonial, parseDoc, SAMPLE_TESTIMONIAL_MESSAGE, type PageDoc } from "../editor/schema";
+import { themeLayoutCss } from "../editor/styles";
 import { gql, refsFor, resolveDoc, type Admin } from "./shopify-data.server";
 
 // Shown to anyone who opens the page in Shopify's own page editor, which can strip PageNest's
@@ -27,9 +28,13 @@ interface UserError {
 /** A publish that failed for a reason the merchant can fix; `message` is shown to them as is. */
 export class PublishError extends Error {}
 
-function seoMetafields(doc: PageDoc) {
+function pageMetafields(doc: PageDoc) {
+  const fields = [
+    // Read by the PageNest app embed (extensions/pagenest-theme). App-owned and merchant-read-only, as it
+    // is output as CSS. Always written, so turning an option off clears it.
+    { namespace: "$app", key: "layout", type: "json", value: JSON.stringify({ css: themeLayoutCss(doc) }) },
+  ];
   // global.title_tag / global.description_tag are what themes use for <title> and meta description.
-  const fields = [];
   if (doc.seoTitle.trim()) {
     fields.push({ namespace: "global", key: "title_tag", type: "single_line_text_field", value: doc.seoTitle.trim() });
   }
@@ -90,7 +95,7 @@ export async function publishPage(
   if (!refreshOnly && findSampleTestimonial(doc)) throw new PublishError(SAMPLE_TESTIMONIAL_MESSAGE);
   const data = await resolveDoc(admin, doc);
   const body = renderBody(doc, data);
-  const metafields = seoMetafields(doc);
+  const metafields = pageMetafields(doc);
   const bodyHash = hash(JSON.stringify([page.title, page.handle, body, metafields]));
 
   if (refreshOnly && page.isPublished && page.publishedHash === bodyHash) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData, useNavigate, useRouteError } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -31,8 +31,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   } catch {
     // fall back to the myshopify domain
   }
+  // Opens the theme editor with the PageNest app embed (extensions/pagenest-theme/blocks/pagenest.liquid) switched on.
+  const embedUrl = `https://${session.shop}/admin/themes/current/editor?context=apps&activateAppId=${process.env.SHOPIFY_API_KEY}/pagenest`;
   return {
     shopUrl,
+    embedUrl,
     pages: pages.map(({ content, ...p }) => ({
       ...p,
       updatedAt: p.updatedAt.toISOString(),
@@ -86,6 +89,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 };
 
+const EMBED_BANNER_KEY = "pagenest:embed-banner";
+const subscribeStorage = (onChange: () => void) => {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+};
+
 type LoaderPage = ReturnType<typeof useLoaderData<typeof loader>>["pages"][number];
 
 function statusOf(p: LoaderPage) {
@@ -113,7 +122,7 @@ function Updated({ iso }: { iso: string }) {
 }
 
 export default function PagesIndex() {
-  const { pages, shopUrl } = useLoaderData<typeof loader>();
+  const { pages, shopUrl, embedUrl } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   const navigate = useNavigate();
@@ -126,6 +135,20 @@ export default function PagesIndex() {
     if (r.ok && r.intent === "duplicate" && "id" in r && r.id) navigate(`/app/pages/${r.id}`);
   }, [fetcher.data, fetcher.state, shopify, navigate]);
 
+  // Whether the embed is on can't be checked without theme access, so the banner is dismissible instead.
+  // The server renders it dismissed, so the banner only appears once the browser has checked.
+  const dismissedBefore = useSyncExternalStore(
+    subscribeStorage,
+    () => localStorage.getItem(EMBED_BANNER_KEY) === "dismissed",
+    () => true,
+  );
+  const [dismissedNow, setDismissedNow] = useState(false);
+  const embedBanner = !dismissedBefore && !dismissedNow;
+  const dismissEmbedBanner = () => {
+    localStorage.setItem(EMBED_BANNER_KEY, "dismissed");
+    setDismissedNow(true);
+  };
+
   const run = (intent: string, id: string) => fetcher.submit({ intent, id }, { method: "post" });
   const busyId = fetcher.state !== "idle" ? fetcher.formData?.get("id") : null;
 
@@ -134,6 +157,19 @@ export default function PagesIndex() {
       <s-button slot="primary-action" variant="primary" href="/app/new">
         Create page
       </s-button>
+
+      {embedBanner && pages.some((p) => p.isPublished) && (
+        <s-banner heading="Turn on the PageNest app embed" tone="info" dismissible onDismiss={dismissEmbedBanner}>
+          Recommended. It hides your theme&apos;s header and footer on PageNest pages without a flicker, and shows
+          product prices and stock as they are right now, in each shopper&apos;s currency. Your pages work without it.
+          <s-button slot="secondary-actions" variant="secondary" href={embedUrl} target="_blank">
+            Turn on in theme editor
+          </s-button>
+          <s-button slot="secondary-actions" variant="tertiary" onClick={dismissEmbedBanner}>
+            It&apos;s already on
+          </s-button>
+        </s-banner>
+      )}
 
       {pages.length === 0 ? (
         <s-section>
