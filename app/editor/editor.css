@@ -440,6 +440,11 @@ body {
   color: #9a9ea8;
   font-size: 11px;
 }
+.pn-store-footer {
+  justify-content: center;
+  border-bottom: 0;
+  border-top: 1px dashed #e6e7eb;
+}
 .pn-store-header b {
   color: #4c6655;
   font-size: 15px;
@@ -636,7 +641,8 @@ body {
   color: var(--pn-muted);
   font-size: 11px;
   line-height: 1.45;
-  word-break: break-all;
+  /* Long URLs wrap anywhere; ordinary words don't break mid-word. */
+  overflow-wrap: anywhere;
 }
 .pn-field small.pn-error {
   color: #c73a46;
@@ -723,6 +729,12 @@ body {
   align-items: center;
   gap: 8px;
   margin: 18px 0;
+  font-weight: 500;
+}
+.pn-field > label.pn-check {
+  justify-content: flex-start;
+  margin: 2px 0;
+  font-size: 13px;
   font-weight: 500;
 }
 .pn-check input {
@@ -1113,4 +1125,163 @@ body {
   border: 0;
   border-top: 1px solid var(--pn-line);
   margin: 4px 2px;
+}
+
+/* ---------- sections library ---------- */
+.pn-library {
+  position: relative;
+}
+.pn-tabs {
+  gap: 16px;
+}
+.pn-tabs button {
+  font-size: 14px;
+}
+.pn-sec-cats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.pn-sec-cats button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  padding: 8px;
+  text-align: left;
+  font-weight: 500;
+}
+.pn-sec-cats button > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pn-sec-cats button svg {
+  flex: none;
+  color: #4b515d;
+}
+.pn-sec-cats .pn-chev {
+  color: #a3a7b0;
+}
+.pn-sec-cats button:hover {
+  background: var(--pn-bg);
+}
+.pn-sec-cats button.on {
+  background: var(--pn-accent-soft);
+  color: var(--pn-accent-dark) !important;
+}
+.pn-sec-cats button.on svg {
+  color: var(--pn-accent);
+}
+
+/* The flyout opens beside the library, over the canvas. */
+.pn-flyout {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 360px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid var(--pn-line);
+  box-shadow: 14px 0 32px rgba(20, 22, 28, 0.12);
+  animation: pn-flyout-in 0.16s ease-out;
+  transition: opacity 0.15s;
+}
+.pn-flyout.is-dragging {
+  opacity: 0.25;
+  pointer-events: none;
+}
+@keyframes pn-flyout-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+.pn-flyout-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--pn-line);
+  font-size: 14px;
+}
+.pn-flyout-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+.pn-sec-card {
+  position: relative;
+  border: 1px solid #e3e4e9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pn-sec-card:hover,
+.pn-sec-card:focus-within {
+  border-color: var(--pn-accent);
+  box-shadow: 0 6px 18px rgba(233, 77, 89, 0.16);
+}
+.pn-sec-thumb {
+  max-height: 240px;
+  overflow: hidden;
+  pointer-events: none;
+  background: #fafafa;
+  border-bottom: 1px solid #eef0f3;
+}
+/* Rendered at desktop width, then scaled to the card: 328px (360 flyout − 1 border − 28 padding − 2 card border) / 1200. */
+.pn-sec-scale {
+  width: 1200px;
+  zoom: 0.2733;
+  container-type: inline-size;
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #25272d;
+}
+.pn-sec-scale h1,
+.pn-sec-scale h2,
+.pn-sec-scale h3 {
+  font-family: "DM Sans", system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+.pn-sec-name {
+  display: block;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pn-sec-add {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.pn-editor .pn-sec-add:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 1180px) {
+  .pn-tabs {
+    gap: 12px;
+    padding: 0 12px;
+  }
 }

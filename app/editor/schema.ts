@@ -95,6 +95,13 @@ export interface PageDoc {
   /** Page-wide fonts (FONTS ids); sections can override them. "" keeps the theme's. */
   headingFont: string;
   bodyFont: string;
+  /**
+   * Hide the theme's own header, footer and page title on this page, for pages that bring their own
+   * Header and Footer sections (like Elementor's "Canvas" layout). Done with CSS on the published page.
+   */
+  hideThemeHeader: boolean;
+  hideThemeFooter: boolean;
+  hideThemeTitle: boolean;
   blocks: Block[];
 }
 
@@ -120,7 +127,9 @@ export type BlockType =
   | "gallery"
   | "columns"
   | "logos"
-  | "countdown";
+  | "countdown"
+  | "header"
+  | "footer";
 
 export type Field =
   | { key: string; label: string; kind: "text" | "textarea" | "url" | "image"; help?: string }
@@ -142,7 +151,7 @@ export type Field =
 export interface BlockDef {
   type: BlockType;
   label: string;
-  group: "Basic" | "Store" | "Engagement" | "Marketing" | "Custom";
+  group: "Basic" | "Store" | "Engagement" | "Marketing" | "Header & footer" | "Custom";
   defaults: Props;
   style?: StylePreset;
   fields: Field[];
@@ -624,11 +633,129 @@ export const BLOCKS: BlockDef[] = [
       { key: "buttonLink", label: "Button link", kind: "url" },
     ],
   },
+  {
+    type: "header",
+    label: "Header",
+    group: "Header & footer",
+    defaults: {
+      logo: "",
+      logoText: "Your store",
+      logoHeight: 36,
+      layout: "left",
+      links: [
+        { label: "Home", link: "/" },
+        { label: "Shop", link: "/collections/all" },
+        { label: "About", link: "/pages/about" },
+        { label: "Contact", link: "/pages/contact" },
+      ],
+      search: "yes",
+      account: "yes",
+      cart: "yes",
+      buttonLabel: "",
+      buttonLink: "/collections/all",
+      sticky: "no",
+    },
+    style: { padY: 14, shadow: "soft" },
+    fields: [
+      { key: "logo", label: "Logo (optional)", kind: "image", help: "Without a logo, your store name is shown as text." },
+      { key: "logoText", label: "Store name", kind: "text" },
+      { key: "logoHeight", label: "Logo height (px)", kind: "number", min: 20, max: 96, step: 2 },
+      {
+        key: "layout",
+        label: "Layout",
+        kind: "select",
+        options: [
+          { value: "left", label: "Logo left, menu right" },
+          { value: "center", label: "Logo left, menu centered" },
+          { value: "stacked", label: "Logo centered, menu below" },
+        ],
+      },
+      {
+        key: "links",
+        label: "Menu",
+        kind: "list",
+        itemLabel: "Link",
+        newItem: { label: "New link", link: "/" },
+        itemFields: [
+          { key: "label", label: "Label", kind: "text" },
+          { key: "link", label: "Link", kind: "url" },
+        ],
+      },
+      { key: "search", label: "Search icon", kind: "select", options: yesNo },
+      { key: "account", label: "Account icon", kind: "select", options: yesNo },
+      { key: "cart", label: "Cart icon", kind: "select", options: yesNo },
+      { key: "buttonLabel", label: "Button label (optional)", kind: "text" },
+      { key: "buttonLink", label: "Button link", kind: "url" },
+      {
+        key: "sticky",
+        label: "When scrolling",
+        kind: "select",
+        options: [
+          { value: "no", label: "Scrolls away" },
+          { value: "yes", label: "Stays at the top" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "footer",
+    label: "Footer",
+    group: "Header & footer",
+    defaults: {
+      logo: "",
+      logoText: "Your store",
+      text: "Thoughtfully made goods, shipped with care.",
+      columns: [
+        { title: "Shop", links: "All products | /collections/all\nSearch | /search" },
+        {
+          title: "Help",
+          links: "Contact us | /pages/contact\nShipping | /policies/shipping-policy\nReturns & refunds | /policies/refund-policy",
+        },
+        { title: "Legal", links: "Privacy policy | /policies/privacy-policy\nTerms of service | /policies/terms-of-service" },
+      ],
+      instagram: "",
+      facebook: "",
+      tiktok: "",
+      youtube: "",
+      x: "",
+      pinterest: "",
+      copyright: "© {year} Your store. All rights reserved.",
+    },
+    style: { padTop: 56, padBottom: 28, bg: "#151515", color: "#f4f4f4" },
+    fields: [
+      { key: "logo", label: "Logo (optional)", kind: "image", help: "Without a logo, your store name is shown as text." },
+      { key: "logoText", label: "Store name", kind: "text" },
+      { key: "text", label: "About text", kind: "textarea" },
+      {
+        key: "columns",
+        label: "Link columns",
+        kind: "list",
+        itemLabel: "Column",
+        newItem: { title: "New column", links: "" },
+        itemFields: [
+          { key: "title", label: "Title", kind: "text" },
+          {
+            key: "links",
+            label: "Links",
+            kind: "textarea",
+            help: "One per line, as Label | link. For example: Shipping | /policies/shipping-policy",
+          },
+        ],
+      },
+      { key: "instagram", label: "Instagram URL", kind: "url" },
+      { key: "facebook", label: "Facebook URL", kind: "url" },
+      { key: "tiktok", label: "TikTok URL", kind: "url" },
+      { key: "youtube", label: "YouTube URL", kind: "url" },
+      { key: "x", label: "X (Twitter) URL", kind: "url" },
+      { key: "pinterest", label: "Pinterest URL", kind: "url" },
+      { key: "copyright", label: "Copyright line", kind: "text", help: "{year} becomes the current year when you publish." },
+    ],
+  },
 ];
 
 export const BLOCK_MAP = Object.fromEntries(BLOCKS.map((b) => [b.type, b])) as Record<BlockType, BlockDef>;
 
-export const GROUPS: BlockDef["group"][] = ["Basic", "Store", "Engagement", "Marketing", "Custom"];
+export const GROUPS: BlockDef["group"][] = ["Basic", "Store", "Engagement", "Marketing", "Header & footer", "Custom"];
 
 export const DEFAULT_STYLE: BlockStyle = {
   align: "left",
@@ -850,6 +977,9 @@ export function parseDoc(json: string | null | undefined): PageDoc {
     fullWidth: obj.fullWidth !== false, // on unless turned off, including pages saved before the setting existed
     headingFont: typeof obj.headingFont === "string" && obj.headingFont in FONT_MAP ? obj.headingFont : "",
     bodyFont: typeof obj.bodyFont === "string" && obj.bodyFont in FONT_MAP ? obj.bodyFont : "",
+    hideThemeHeader: obj.hideThemeHeader === true,
+    hideThemeFooter: obj.hideThemeFooter === true,
+    hideThemeTitle: obj.hideThemeTitle === true,
     blocks: blocks
       .filter((b): b is Block => !!b && typeof b === "object" && (b as Block).type in BLOCK_MAP)
       .map((b) => ({
@@ -870,6 +1000,9 @@ export function newDoc(blocks: Block[] = []): PageDoc {
     fullWidth: true,
     headingFont: "",
     bodyFont: "",
+    hideThemeHeader: false,
+    hideThemeFooter: false,
+    hideThemeTitle: false,
     blocks,
   };
 }
@@ -919,6 +1052,26 @@ export function setPropPath(props: Props, path: string, value: string): Props {
   const i = Number(index);
   if (!key || !Number.isInteger(i) || !list[i]) return props;
   return { ...props, [head]: list.map((it, j) => (j === i ? { ...it, [key]: value } : it)) };
+}
+
+/**
+ * Links typed one per line, as "Label | link". A line without "|" that ends in a link
+ * ("Shipping /policies/shipping-policy") is split at the last space; any other line is a label without a link.
+ */
+export function parseLinkLines(text: string): { label: string; link: string }[] {
+  const out: { label: string; link: string }[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const piped = line.match(/^(.*?)\s*\|\s*(.*)$/);
+    const spaced = piped ? null : line.match(/^(.*\S)\s+((?:https?:\/\/|\/|mailto:|tel:)\S*)$/i);
+    const m = piped ?? spaced;
+    const label = (m ? m[1] : line).trim();
+    const link = (m ? m[2] : "").trim();
+    if (label) out.push({ label, link });
+    else if (link) out.push({ label: link, link });
+  }
+  return out;
 }
 
 export function asItems(v: unknown): Props[] {

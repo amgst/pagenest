@@ -82,6 +82,49 @@ function fontRules(sel: string, heading: string, body: string, weight = 0): stri
   return rules;
 }
 
+// The theme's own header, footer and page title, as Shopify themes mark them: Online Store 2.0 themes put
+// header and footer in section groups (shopify-section-group-*-group), older themes use fixed section ids.
+// The title rule only matches a heading placed before the page content inside the theme's main area.
+const THEME_HEADER =
+  ".shopify-section-group-header-group,#shopify-section-header,#shopify-section-announcement-bar,#shopify-section-announcement";
+const THEME_FOOTER = ".shopify-section-group-footer-group,#shopify-section-footer";
+const THEME_TITLE =
+  ":is(main,[role=main]) :is(h1,.main-page-title,.page-title):not([data-pagenest] *):has(~ [data-pagenest],~ * [data-pagenest])";
+// Everything between the theme's main area and the page content.
+const PAGE_WRAPPERS = ":is(main,[role=main]):has([data-pagenest]),:is(main,[role=main]) :has([data-pagenest])";
+
+function themeLayoutRules(doc: PageDoc): string[] {
+  const rules: string[] = [];
+  const none = "{display:none!important}";
+  if (doc.hideThemeHeader) {
+    rules.push(THEME_HEADER + none);
+    // With the header gone, the theme's spacing above the page would leave a gap at the top of the window.
+    rules.push(`${PAGE_WRAPPERS}{padding-top:0!important;margin-top:0!important}`);
+  }
+  if (doc.hideThemeFooter) {
+    rules.push(THEME_FOOTER + none);
+    rules.push(`${PAGE_WRAPPERS}{padding-bottom:0!important;margin-bottom:0!important}`);
+  }
+  if (doc.hideThemeTitle) rules.push(THEME_TITLE + none);
+  return rules;
+}
+
+/** Fixed rules some section types need: menu hover, and folding the header menu on small screens. */
+function typeRules(block: Block, sel: string): { base: string[]; tablet: string[]; mobile: string[] } {
+  if (block.type === "header") {
+    return {
+      // On phones the header button moves into the menu, leaving room for the icons and the burger.
+      mobile: [`${sel} .pn-hbtn{display:none!important}`],
+      base: [`${sel} .pn-nav a:hover,${sel} .pn-burger a:hover{opacity:.65}`, `${sel} summary::-webkit-details-marker{display:none}`],
+      tablet: [`${sel} .pn-nav{display:none!important}${sel} .pn-burger{display:block!important}${sel} .pn-burger-gap{display:block!important}`],
+    };
+  }
+  if (block.type === "footer") {
+    return { base: [`${sel} footer a:hover{opacity:1!important;text-decoration:underline}`], tablet: [], mobile: [] };
+  }
+  return { base: [], tablet: [], mobile: [] };
+}
+
 const media = (query: string, rules: string[]) => (rules.length ? [`@media ${query}{${rules.join("")}}`] : []);
 
 /** Google Fonts families used anywhere on the page, as one @import. */
@@ -115,6 +158,10 @@ export function pageCss(doc: PageDoc, target: "live" | Device): string {
     rules.push(...fontRules(sel, s.headingFont, s.bodyFont, s.headingWeight));
     if (s.headingSize) rules.push(`${sel} .pn-h{font-size:${s.headingSize}px!important}`);
     if (s.textSize) rules.push(`${sel} .pn-p{font-size:${s.textSize}px!important}`);
+    const typed = typeRules(block, sel);
+    rules.push(...typed.base);
+    tablet.push(...typed.tablet);
+    mobile.push(...typed.mobile);
     tablet.push(...responsiveRules(sel, s.tablet));
     mobile.push(...responsiveRules(sel, s.mobile));
     if (s.hideDesktop) hide.desktop.push(`${sel}{display:none!important}`);
@@ -128,6 +175,7 @@ export function pageCss(doc: PageDoc, target: "live" | Device): string {
     rules.push(...media(`(min-width:${BREAKPOINTS.tablet + 1}px)`, hide.desktop));
     rules.push(...media(`(min-width:${BREAKPOINTS.mobile + 1}px) and (max-width:${BREAKPOINTS.tablet}px)`, hide.tablet));
     rules.push(...media(`(max-width:${BREAKPOINTS.mobile}px)`, hide.mobile));
+    rules.push(...themeLayoutRules(doc));
   } else {
     // In the editor hidden sections stay visible (faded) so they can still be edited.
     if (target !== "desktop") rules.push(...tablet);

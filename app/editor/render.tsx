@@ -3,11 +3,13 @@
 // the editor is what customers get. Inline styles only: theme CSS can't be
 // relied on, and <style> tags are not guaranteed to survive in page bodies.
 import type { CSSProperties, ReactNode } from "react";
+import { Facebook, Instagram, Menu, Search, ShoppingBag, User, Youtube, type LucideIcon } from "lucide-react";
 import {
   asDateTime,
   asItems,
   asStringArray,
   num,
+  parseLinkLines,
   safeHref,
   safeImageSrc,
   str,
@@ -145,6 +147,8 @@ export function BlockView({
   if (inner === null) return null;
   const s = block.style;
   const faded = mode === "editor" && hiddenOn(s, device);
+  // A header is the containing block for its phone menu, and can stick to the top while scrolling.
+  const sticky = block.type === "header" && str(block.props.sticky) === "yes";
   return (
     <section
       id={s.anchor || undefined}
@@ -161,6 +165,7 @@ export function BlockView({
         overflow: s.radius ? "hidden" : undefined,
         boxSizing: "border-box",
         opacity: faded ? 0.45 : undefined,
+        ...(block.type === "header" ? { position: sticky ? "sticky" : "relative", top: sticky ? 0 : undefined, zIndex: 30 } : null),
       }}
     >
       <div
@@ -394,6 +399,324 @@ const COUNTDOWN_JS =
 
 const twoCol: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 40, alignItems: "center" };
 const col: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+
+// ---------- header & footer ----------
+
+// Shows the number of items in the cart on the header's cart icon. /cart.js is Shopify's storefront cart.
+const CART_COUNT_JS =
+  "(function(){var b=document.querySelectorAll('[data-pn-cart-count]');if(!b.length||!window.fetch)return;" +
+  "fetch('/cart.js',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(c){" +
+  "var n=c&&c.item_count;if(!n)return;for(var i=0;i<b.length;i++){b[i].textContent=n>99?'99+':n;b[i].style.display='grid'}" +
+  "}).catch(function(){})})()";
+
+function Logo({ src, text, height, ctx }: { src: string; text: string; height: number; ctx: Ctx }) {
+  const img = safeImageSrc(src);
+  return (
+    <a href="/" style={{ display: "inline-flex", alignItems: "center", color: "inherit", textDecoration: "none", flexShrink: 0 }}>
+      {img ? (
+        <img src={img} alt={text || "Home"} style={{ display: "block", height, width: "auto", maxWidth: 220, objectFit: "contain" }} />
+      ) : (
+        <span {...ed(ctx, "logoText")} style={{ fontSize: Math.max(18, Math.round(height * 0.6)), fontWeight: 700, lineHeight: 1.1, letterSpacing: "-0.01em" }}>
+          {text || "Your store"}
+        </span>
+      )}
+    </a>
+  );
+}
+
+function IconLink({ href, label, Icon, children }: { href: string; label: string; Icon: LucideIcon; children?: ReactNode }) {
+  return (
+    <a
+      href={href}
+      aria-label={label}
+      title={label}
+      style={{ position: "relative", display: "inline-flex", padding: 7, color: "inherit", textDecoration: "none" }}
+    >
+      <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+      {children}
+    </a>
+  );
+}
+
+const svgProps = {
+  width: 18,
+  height: 18,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.8,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+function TikTokIcon() {
+  return (
+    <svg {...svgProps}>
+      <path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5" />
+      <path d="M14 3c.4 2.6 2.3 4.6 5 5" />
+    </svg>
+  );
+}
+function XIcon() {
+  return (
+    <svg {...svgProps}>
+      <path d="M4 4l16 16M20 4L4 20" />
+    </svg>
+  );
+}
+function PinterestIcon() {
+  return (
+    <svg {...svgProps}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M10.5 20l1.8-7.5M10 14.2c-1.6-1-1.5-4 .7-5 2.2-1 4.8.2 4.8 2.7 0 2.6-2 4.2-3.8 3.3" />
+    </svg>
+  );
+}
+
+const SOCIALS: { key: string; label: string; icon: () => ReactNode }[] = [
+  { key: "instagram", label: "Instagram", icon: () => <Instagram size={18} strokeWidth={1.8} aria-hidden="true" /> },
+  { key: "facebook", label: "Facebook", icon: () => <Facebook size={18} strokeWidth={1.8} aria-hidden="true" /> },
+  { key: "tiktok", label: "TikTok", icon: TikTokIcon },
+  { key: "youtube", label: "YouTube", icon: () => <Youtube size={18} strokeWidth={1.8} aria-hidden="true" /> },
+  { key: "x", label: "X", icon: XIcon },
+  { key: "pinterest", label: "Pinterest", icon: PinterestIcon },
+];
+
+const navLink: CSSProperties = { color: "inherit", textDecoration: "none", fontWeight: 500, fontSize: 15, whiteSpace: "nowrap" };
+
+function renderHeader(block: Block, ctx: Ctx): ReactNode {
+  const p = block.props;
+  const links = asItems(p.links).filter((l) => str(l.label).trim());
+  const layout = str(p.layout) || "left";
+  const height = num(p.logoHeight, 36);
+  const show = (k: string) => str(p[k]) !== "no";
+  const logo = <Logo src={str(p.logo)} text={str(p.logoText)} height={height} ctx={ctx} />;
+  const nav = links.length ? (
+    <nav
+      className="pn-nav"
+      aria-label="Main"
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "8px 28px",
+        justifyContent: layout === "left" ? "flex-end" : "center",
+        flex: layout === "left" ? "1 1 auto" : undefined,
+        marginTop: layout === "stacked" ? 14 : 0,
+      }}
+    >
+      {links.map((l, i) => (
+        <a key={i} href={safeHref(str(l.link))} style={navLink} {...ed(ctx, `links.${i}.label`)}>
+          {str(l.label)}
+        </a>
+      ))}
+    </nav>
+  ) : null;
+  const button = str(p.buttonLabel).trim() ? (
+    <span className="pn-hbtn" style={{ marginLeft: 8 }}>
+      <a
+        href={safeHref(str(p.buttonLink))}
+        {...ed(ctx, "buttonLabel")}
+        style={{
+          display: "inline-block",
+          background: ctx.accent,
+          color: "#ffffff",
+          borderRadius: 999,
+          padding: "9px 18px",
+          fontWeight: 600,
+          fontSize: 14,
+          lineHeight: 1.2,
+          textDecoration: "none",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {str(p.buttonLabel)}
+      </a>
+    </span>
+  ) : null;
+  const cart = show("cart");
+  const icons = (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 2, flexShrink: 0 }}>
+      {show("search") && <IconLink href="/search" label="Search" Icon={Search} />}
+      {show("account") && <IconLink href="/account" label="Account" Icon={User} />}
+      {cart && (
+        <IconLink href="/cart" label="Cart" Icon={ShoppingBag}>
+          <span
+            data-pn-cart-count=""
+            style={{
+              display: "none",
+              placeItems: "center",
+              position: "absolute",
+              top: 0,
+              right: 0,
+              minWidth: 17,
+              height: 17,
+              padding: "0 4px",
+              boxSizing: "border-box",
+              borderRadius: 9,
+              background: ctx.accent,
+              color: "#ffffff",
+              fontSize: 10,
+              fontWeight: 700,
+              lineHeight: 1,
+            }}
+          />
+        </IconLink>
+      )}
+      {button}
+    </div>
+  );
+  // On tablets and phones (see pageCss) the menu folds into this. <details> opens without any script.
+  const bg = block.style.bg || "#ffffff";
+  const burger = links.length ? (
+    <details className="pn-burger" style={{ display: "none", flexShrink: 0 }}>
+      <summary aria-label="Menu" style={{ listStyle: "none", cursor: "pointer", display: "inline-flex", padding: 7 }}>
+        <Menu size={22} strokeWidth={1.75} aria-hidden="true" />
+      </summary>
+      <nav
+        aria-label="Main"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: "100%",
+          zIndex: 20,
+          background: bg,
+          color: block.style.color,
+          padding: "4px 20px 16px",
+          boxShadow: "0 14px 24px rgba(0,0,0,.08)",
+          display: "flex",
+          flexDirection: "column",
+          textAlign: "left",
+        }}
+      >
+        {links.map((l, i) => (
+          <a key={i} href={safeHref(str(l.link))} style={{ ...navLink, fontSize: 16, padding: "13px 0", borderBottom: "1px solid rgba(127,127,127,.18)" }}>
+            {str(l.label)}
+          </a>
+        ))}
+        {str(p.buttonLabel).trim() && (
+          <a href={safeHref(str(p.buttonLink))} style={{ ...navLink, fontSize: 16, padding: "13px 0", color: ctx.accent, fontWeight: 600 }}>
+            {str(p.buttonLabel)}
+          </a>
+        )}
+      </nav>
+    </details>
+  ) : null;
+  const script = cart && ctx.scripts ? <script dangerouslySetInnerHTML={{ __html: CART_COUNT_JS }} /> : null;
+
+  if (layout === "stacked") {
+    return (
+      <header style={{ textAlign: "center" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 16 }}>
+          <div style={{ display: "flex" }}>{burger}</div>
+          {logo}
+          {icons}
+        </div>
+        {nav}
+        {script}
+      </header>
+    );
+  }
+  if (layout === "center") {
+    return (
+      <header style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {burger}
+          {logo}
+        </div>
+        {nav ?? <span />}
+        {/* Pinned to the last column, so it stays right when the menu folds away. */}
+        <div style={{ gridColumn: 3 }}>{icons}</div>
+        {script}
+      </header>
+    );
+  }
+  return (
+    <header style={{ display: "flex", alignItems: "center", gap: 24 }}>
+      {logo}
+      {nav ?? <span style={{ flex: "1 1 auto" }} />}
+      {/* Takes the menu's place in the row when the menu folds away on small screens. */}
+      <span className="pn-burger-gap" style={{ display: "none", flex: "1 1 auto" }} />
+      {icons}
+      {burger}
+      {script}
+    </header>
+  );
+}
+
+function renderFooter(block: Block, ctx: Ctx): ReactNode {
+  const p = block.props;
+  const columns = asItems(p.columns).filter((c) => str(c.title).trim() || str(c.links).trim());
+  const socials = SOCIALS.filter((s) => str(p[s.key]).trim());
+  const copyright = str(p.copyright).replace(/\{year\}/g, String(new Date().getFullYear()));
+  const small: CSSProperties = { fontSize: 13, fontWeight: 700, letterSpacing: 1.2, textTransform: "uppercase", margin: "0 0 14px", lineHeight: 1.3 };
+  return (
+    <footer>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "36px 48px" }}>
+        <div style={{ flex: "2 1 240px", minWidth: 0 }}>
+          <div style={{ marginBottom: 14 }}>
+            <Logo src={str(p.logo)} text={str(p.logoText)} height={34} ctx={ctx} />
+          </div>
+          {str(p.text) && <Paragraphs text={str(p.text)} style={{ fontSize: 15, maxWidth: 360 }} edit={ed(ctx, "text", true)} />}
+          {socials.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, justifyContent: justify(block.style.align) }}>
+              {socials.map((s) => (
+                <a
+                  key={s.key}
+                  href={safeHref(str(p[s.key]))}
+                  aria-label={s.label}
+                  title={s.label}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-grid",
+                    placeItems: "center",
+                    width: 36,
+                    height: 36,
+                    borderRadius: 999,
+                    border: "1px solid rgba(127,127,127,.35)",
+                    color: "inherit",
+                  }}
+                >
+                  {s.icon()}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+        {columns.map((c, i) => (
+          <div key={i} style={{ flex: "1 1 150px", minWidth: 0 }}>
+            {str(c.title).trim() && (
+              <h2 style={small} {...ed(ctx, `columns.${i}.title`)}>
+                {str(c.title)}
+              </h2>
+            )}
+            <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+              {parseLinkLines(str(c.links)).map((l, j) => (
+                <li key={j} style={{ margin: "0 0 10px", fontSize: 15, lineHeight: 1.4 }}>
+                  {l.link ? (
+                    <a href={safeHref(l.link)} style={{ color: "inherit", opacity: 0.8, textDecoration: "none" }}>
+                      {l.label}
+                    </a>
+                  ) : (
+                    <span style={{ opacity: 0.8 }}>{l.label}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      {copyright.trim() && (
+        <div style={{ borderTop: "1px solid rgba(127,127,127,.28)", marginTop: 40, paddingTop: 20, fontSize: 13, opacity: 0.7 }}>
+          {copyright}
+        </div>
+      )}
+    </footer>
+  );
+}
 
 // ---------- products ----------
 
@@ -1050,6 +1373,12 @@ function renderInner(block: Block, ctx: Ctx): ReactNode | null {
         </>
       );
     }
+
+    case "header":
+      return renderHeader(block, ctx);
+
+    case "footer":
+      return renderFooter(block, ctx);
 
     default:
       return null;

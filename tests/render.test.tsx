@@ -13,6 +13,7 @@ import {
   newDoc,
   normalizeStyle,
   parseDoc,
+  parseLinkLines,
   resolveResponsive,
   setPropPath,
   safeHref,
@@ -21,6 +22,15 @@ import {
   TEMPLATES,
   videoEmbedUrl,
 } from "../app/editor/schema";
+import {
+  buildSection,
+  PREVIEW_DATA,
+  previewSection,
+  SECTION_CATEGORIES,
+  SECTIONS,
+  searchSections,
+  sectionsIn,
+} from "../app/editor/sections";
 
 const P1 = "gid://shopify/Product/1";
 const P2 = "gid://shopify/Product/2";
@@ -320,4 +330,99 @@ test("inline edits update the right prop", () => {
   assert.deepEqual(setPropPath(props, "items.1.title", "Bee").items, [{ title: "A" }, { title: "Bee" }]);
   assert.equal(setPropPath(props, "items.5.title", "x"), props, "missing item: unchanged");
   assert.equal(setPropPath(props, "items.0.title.deep", "x"), props);
+});
+
+test("header: menu, icons and a phone menu that folds in with the page stylesheet", () => {
+  const h = createBlock("header", { buttonLabel: "Shop now", links: [{ label: "Home", link: "/" }, { label: "Bad", link: "javascript:alert(1)" }] });
+  const live = storeHtml([h]);
+  assert.match(live, /<header/);
+  assert.match(live, /<nav class="pn-nav" aria-label="Main"/);
+  assert.match(live, /href="\/"[^>]*>Home<\/a>/);
+  assert.doesNotMatch(live, /javascript:/);
+  assert.match(live, /aria-label="Search"/);
+  assert.match(live, /aria-label="Account"/);
+  assert.match(live, /href="\/cart" aria-label="Cart"/);
+  assert.match(live, /<details class="pn-burger"/);
+  assert.match(live, /fetch\('\/cart\.js'/, "cart count script on the store");
+  assert.match(live, /Shop now/);
+  assert.match(live, /Your store<\/span>/, "store name stands in for a missing logo");
+  assert.match(live, /position:relative/);
+  // The menu folds into the burger on tablets and phones.
+  const css = pageCss(newDoc([h]), "live");
+  assert.ok(css.includes(`@media (max-width:1024px){.pn-${h.id} .pn-nav{display:none!important}`), css);
+  assert.ok(pageCss(newDoc([h]), "mobile").includes(`.pn-${h.id} .pn-burger{display:block!important}`));
+  assert.ok(!pageCss(newDoc([h]), "desktop").includes(".pn-burger{display:block"));
+
+  const bare = createBlock("header", { search: "no", account: "no", cart: "no", sticky: "yes", logo: "https://cdn.shopify.com/logo.png" });
+  const html = storeHtml([bare]);
+  assert.doesNotMatch(html, /aria-label="(Search|Account|Cart)"/);
+  assert.doesNotMatch(html, /cart\.js/);
+  assert.match(html, /position:sticky;top:0/);
+  assert.match(html, /<img src="https:\/\/cdn\.shopify\.com\/logo\.png" alt="Your store"/);
+  assert.doesNotMatch(editorHtml([h]), /cart\.js/, "no scripts in the editor");
+});
+
+test("footer: link columns, social links and the copyright year", () => {
+  const f = createBlock("footer", { instagram: "instagram.com/shop", x: "", copyright: "© {year} Shop" });
+  const live = storeHtml([f]);
+  assert.match(live, /<footer/);
+  assert.match(live, /href="\/policies\/shipping-policy"[^>]*>Shipping<\/a>/);
+  assert.match(live, /href="https:\/\/instagram\.com\/shop" aria-label="Instagram"/);
+  assert.doesNotMatch(live, /aria-label="X"/);
+  assert.match(live, new RegExp(`© ${new Date().getFullYear()} Shop`));
+
+  assert.deepEqual(parseLinkLines("Shipping | /policies/shipping-policy\n\n About   /pages/about \nJust text\n| /x"), [
+    { label: "Shipping", link: "/policies/shipping-policy" },
+    { label: "About", link: "/pages/about" },
+    { label: "Just text", link: "" },
+    { label: "/x", link: "/x" },
+  ]);
+});
+
+test("hiding the theme's header, footer and title is opt-in and only on the store", () => {
+  assert.equal(parseDoc(JSON.stringify(newDoc())).hideThemeHeader, false, "off for existing pages");
+  const doc = { ...newDoc([createBlock("text")]), hideThemeHeader: true, hideThemeFooter: true, hideThemeTitle: true };
+  assert.equal(parseDoc(JSON.stringify(doc)).hideThemeFooter, true);
+  const css = pageCss(doc, "live");
+  assert.match(css, /\.shopify-section-group-header-group,#shopify-section-header[^{]*\{display:none!important\}/);
+  assert.match(css, /\.shopify-section-group-footer-group,#shopify-section-footer\{display:none!important\}/);
+  assert.match(css, /:is\(h1,\.main-page-title,\.page-title\):not\(\[data-pagenest\] \*\)/);
+  assert.match(css, /padding-top:0!important/);
+  assert.doesNotMatch(pageCss({ ...doc, hideThemeFooter: false }, "live"), /footer-group/);
+  assert.doesNotMatch(pageCss(doc, "desktop"), /shopify-section/, "the editor never hides anything");
+  assert.equal(pageCss(newDoc([createBlock("text")]), "live"), "");
+});
+
+test("every ready-made section builds a valid block and renders on the store and in its preview", () => {
+  assert.equal(new Set(SECTIONS.map((s) => s.id)).size, SECTIONS.length, "section ids are unique");
+  for (const c of SECTION_CATEGORIES) assert.ok(sectionsIn(c.id).length >= 3, `${c.id} has too few sections`);
+  for (const preset of SECTIONS) {
+    const a = buildSection(preset);
+    const b = buildSection(preset);
+    assert.notEqual(a.id, b.id, "each insert gets its own id");
+    const doc = newDoc([a]);
+    assert.deepEqual(parseDoc(JSON.stringify(doc)).blocks[0].style, a.style, `${preset.id} style is already normalized`);
+    assert.doesNotThrow(() => storeHtml([a]), preset.id);
+    const preview = renderToStaticMarkup(<PageView doc={newDoc([previewSection(preset)])} data={PREVIEW_DATA} mode="editor" thumbnail />);
+    assert.ok(preview.length > 200, `${preset.id} preview rendered almost nothing`);
+    assert.ok(!preview.includes("<script"), `${preset.id} preview runs no scripts`);
+  }
+});
+
+test("ready-made sections never ship invented reviews or stand-in products", () => {
+  for (const preset of SECTIONS) {
+    const block = buildSection(preset);
+    if (block.type === "testimonials") assert.ok(findSampleTestimonial(newDoc([block])), `${preset.id} must keep placeholder quotes`);
+    if (block.type === "products") assert.deepEqual(block.props.productIds, [], preset.id);
+    if (block.type === "collection") assert.equal(block.props.collectionId, "", preset.id);
+  }
+  const products = SECTIONS.find((s) => s.type === "products")!;
+  assert.match(renderToStaticMarkup(<PageView doc={newDoc([previewSection(products)])} data={PREVIEW_DATA} mode="editor" thumbnail />), /Product title/);
+});
+
+test("section search matches names, categories and element types", () => {
+  assert.deepEqual(searchSections("  "), []);
+  assert.ok(searchSections("dark").length >= 5);
+  assert.ok(searchSections("faqs").every((s) => s.category === "faq"));
+  assert.ok(searchSections("countdown").some((s) => s.id === "sales-countdown"));
 });

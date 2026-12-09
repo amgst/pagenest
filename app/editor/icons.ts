@@ -2,12 +2,15 @@ import {
   AlignLeft,
   ArrowUpDown,
   Award,
+  BadgePercent,
+  BookOpen,
   BadgeCheck,
   Code,
   Columns3,
   Contact,
   Grid2X2,
   HelpCircle,
+  Info,
   Image as ImageIcon,
   Images,
   LayoutPanelLeft,
@@ -15,7 +18,10 @@ import {
   MapPin,
   Minus,
   MousePointer2,
+  PanelBottom,
+  PanelTop,
   Quote,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Timer,
@@ -24,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { BlockType } from "./schema";
+import type { SectionCategoryId } from "./sections";
 
 export const BLOCK_ICONS: Record<BlockType, LucideIcon> = {
   hero: Sparkles,
@@ -48,4 +55,22 @@ export const BLOCK_ICONS: Record<BlockType, LucideIcon> = {
   columns: Columns3,
   logos: Award,
   countdown: Timer,
+  header: PanelTop,
+  footer: PanelBottom,
+};
+
+export const SECTION_ICONS: Record<SectionCategoryId, LucideIcon> = {
+  intro: Sparkles,
+  sales: BadgePercent,
+  products: ShoppingBag,
+  productInfo: Info,
+  trust: ShieldCheck,
+  testimonials: Quote,
+  faq: HelpCircle,
+  newsletter: Mail,
+  story: BookOpen,
+  gallery: Images,
+  contact: Contact,
+  headers: PanelTop,
+  footers: PanelBottom,
 };

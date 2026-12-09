@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   GripVertical,
-  Layers,
   Loader2,
   Monitor,
   Paintbrush,
@@ -28,6 +27,8 @@ import {
 import { BLOCK_ICONS } from "./icons";
 import { ContentPanel, PagePanel, StylePanel, type PickerApi } from "./Inspector";
 import { BlockView, type ResolvedData } from "./render";
+import { SectionFlyout, SectionsTab } from "./SectionLibrary";
+import { buildSection, SECTION_MAP, type SectionCategoryId, type SectionPreset } from "./sections";
 import { pageCss } from "./styles";
 import {
   BLOCKS,
@@ -180,10 +181,21 @@ export function Editor({
   const [selectedId, setSelectedId] = useState<string | null>(initialDoc.blocks[0]?.id ?? null);
   const selected = doc.blocks.find((b) => b.id === selectedId) ?? null;
   const [inspectorTab, setInspectorTab] = useState<"content" | "style" | "page">(selected ? "content" : "page");
-  const [libraryTab, setLibraryTab] = useState<"add" | "layers">("add");
+  const [libraryTab, setLibraryTab] = useState<"sections" | "add" | "layers">("sections");
   const [query, setQuery] = useState("");
+  // Sections tab: the category previewed in the flyout, or a search across all of them.
+  const [sectionCat, setSectionCat] = useState<SectionCategoryId | null>(null);
+  const [sectionQuery, setSectionQuery] = useState("");
+  const [draggingSection, setDraggingSection] = useState(false);
+  const closeFlyout = () => {
+    setSectionCat(null);
+    setSectionQuery("");
+    // A drop removes the dragged card, so its dragend may never fire.
+    setDraggingSection(false);
+  };
   const [device, setDevice] = useState<Device>("desktop");
   const [preview, setPreview] = useState(false);
+  const flyoutOpen = libraryTab === "sections" && !preview && (!!sectionCat || !!sectionQuery.trim());
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; blockId: string } | null>(null);
   const clipboard = useClipboard();
@@ -201,14 +213,34 @@ export function Editor({
   };
 
   // ----- block operations -----
-  const insertBlock = (type: BlockType, index?: number) => {
-    const block = createBlock(type);
-    setBlocks((bs) => {
-      const at = index ?? (selectedId ? bs.findIndex((b) => b.id === selectedId) + 1 : bs.length);
+  const insertBlock = (src: BlockType | Block, index?: number) => {
+    const block = typeof src === "string" ? createBlock(src) : src;
+    const type = block.type;
+    // A page with its own header or footer hides the theme's, like Elementor's Canvas layout.
+    const hides: Partial<PageDoc> =
+      type === "header"
+        ? { hideThemeHeader: true, hideThemeTitle: true }
+        : type === "footer"
+          ? { hideThemeFooter: true }
+          : {};
+    const newlyHidden = Object.keys(hides).some((k) => !doc[k as keyof PageDoc]);
+    commit((s) => {
+      const bs = s.doc.blocks;
+      let at: number;
+      if (index !== undefined) at = index;
+      else if (type === "header") at = 0;
+      else if (type === "footer") at = bs.length;
+      else {
+        const sel = selectedId ? bs.findIndex((b) => b.id === selectedId) + 1 : 0;
+        at = sel > 0 ? sel : bs.length;
+      }
       const a = [...bs];
-      a.splice(at <= 0 && index === undefined ? bs.length : at, 0, block);
-      return a;
+      a.splice(at, 0, block);
+      return { ...s, doc: { ...s.doc, ...hides, blocks: a } };
     });
+    if (newlyHidden) {
+      shopify.toast.show(type === "header" ? "Your theme's header is hidden on this page" : "Your theme's footer is hidden on this page");
+    }
     select(block.id);
     requestAnimationFrame(() =>
       document.getElementById(`pn-block-${block.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
@@ -478,6 +510,7 @@ export function Editor({
       deleteBlock(selectedId);
     } else if (e.key === "Escape") {
       if (menu) setMenu(null);
+      else if (flyoutOpen) closeFlyout();
       else if (preview) setPreview(false);
       else if (!typing) select(null);
     }
@@ -509,10 +542,30 @@ export function Editor({
     };
   }, [menu]);
 
+  // The flyout covers part of the canvas: close it on a click elsewhere.
+  useEffect(() => {
+    if (!flyoutOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest?.(".pn-library")) closeFlyout();
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [flyoutOpen]);
+
   // ----- drag and drop -----
   const onDragStartNew = (e: DragEvent, type: BlockType) => {
     e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "new", type }));
     e.dataTransfer.effectAllowed = "copy";
+  };
+  const onDragStartSection = (e: DragEvent, preset: SectionPreset) => {
+    e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "section", id: preset.id }));
+    e.dataTransfer.effectAllowed = "copy";
+    // Let drops through to the canvas under the flyout; deferred, as Chrome cancels drags that restyle the source.
+    requestAnimationFrame(() => setDraggingSection(true));
+  };
+  const insertSection = (preset: SectionPreset, index?: number) => {
+    insertBlock(buildSection(preset), index);
+    closeFlyout();
   };
   const onDragStartMove = (e: DragEvent, id: string) => {
     e.dataTransfer.setData(DND_TYPE, JSON.stringify({ kind: "move", id }));
@@ -534,8 +587,12 @@ export function Editor({
     setDropIndex(null);
     if (!raw) return;
     e.preventDefault();
-    const payload = JSON.parse(raw) as { kind: "new"; type: BlockType } | { kind: "move"; id: string };
+    const payload = JSON.parse(raw) as
+      | { kind: "new"; type: BlockType }
+      | { kind: "section"; id: string }
+      | { kind: "move"; id: string };
     if (payload.kind === "new" && payload.type in BLOCK_MAP) insertBlock(payload.type, at);
+    else if (payload.kind === "section" && SECTION_MAP[payload.id]) insertSection(SECTION_MAP[payload.id], at);
     else if (payload.kind === "move") moveBlock(payload.id, at);
   };
 
@@ -631,14 +688,44 @@ export function Editor({
       {/* ---------- library ---------- */}
       <aside className="pn-library" aria-label="Elements">
         <div className="pn-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={libraryTab === "sections"} className={libraryTab === "sections" ? "on" : ""} onClick={() => setLibraryTab("sections")}>
+            Sections
+          </button>
           <button type="button" role="tab" aria-selected={libraryTab === "add"} className={libraryTab === "add" ? "on" : ""} onClick={() => setLibraryTab("add")}>
-            <PanelsTopLeft size={15} /> Elements
+            Elements
           </button>
           <button type="button" role="tab" aria-selected={libraryTab === "layers"} className={libraryTab === "layers" ? "on" : ""} onClick={() => setLibraryTab("layers")}>
-            <Layers size={15} /> Layers <span className="pn-count">{doc.blocks.length}</span>
+            Layers <span className="pn-count">{doc.blocks.length}</span>
           </button>
         </div>
-        {libraryTab === "add" ? (
+        {flyoutOpen && (
+          <SectionFlyout
+            category={sectionCat}
+            query={sectionQuery}
+            dragging={draggingSection}
+            onClose={closeFlyout}
+            onInsert={(p) => insertSection(p)}
+            onDragStart={onDragStartSection}
+            onDragEnd={() => {
+              setDraggingSection(false);
+              setDropIndex(null);
+            }}
+            accent={doc.accent}
+            headingFont={doc.headingFont}
+            bodyFont={doc.bodyFont}
+          />
+        )}
+        {libraryTab === "sections" ? (
+          <SectionsTab
+            query={sectionQuery}
+            onQuery={setSectionQuery}
+            active={sectionCat}
+            onOpen={(id) => {
+              setSectionQuery("");
+              setSectionCat((c) => (c === id ? null : id));
+            }}
+          />
+        ) : libraryTab === "add" ? (
           <div className="pn-panel-body">
             <label className="pn-search">
               <Search size={15} />
@@ -677,7 +764,7 @@ export function Editor({
           </div>
         ) : (
           <div className="pn-panel-body">
-            {doc.blocks.length === 0 && <p className="pn-note">Your page is empty. Add elements from the Elements tab.</p>}
+            {doc.blocks.length === 0 && <p className="pn-note">Your page is empty. Add sections or elements from the other tabs.</p>}
             <ol className="pn-layers">
               {doc.blocks.map((b, i) => {
                 const Icon = BLOCK_ICONS[b.type];
@@ -729,10 +816,12 @@ export function Editor({
             </span>
             <span className="pn-url">{shopUrl.replace(/^https?:\/\//, "")}/pages/{handle || toHandle(title) || "…"}</span>
           </div>
-          <div className="pn-store-header" aria-hidden="true">
-            <b>{shopName}</b>
-            <span>Your theme&apos;s header and footer appear here</span>
-          </div>
+          {!doc.hideThemeHeader && (
+            <div className="pn-store-header" aria-hidden="true">
+              <b>{shopName}</b>
+              <span>Your theme&apos;s header appears here</span>
+            </div>
+          )}
           <div
             className="pn-canvas pn-root"
             onClickCapture={(e) => {
@@ -756,7 +845,7 @@ export function Editor({
               <div className={`pn-empty${dropIndex === 0 ? " drop" : ""}`}>
                 <PanelsTopLeft size={28} />
                 <b>Start building your page</b>
-                <span>Drag elements here, or click one in the Elements panel.</span>
+                <span>Drag sections or elements here, or click one in the panel on the left.</span>
                 <div className="pn-empty-quick">
                   {(["hero", "products", "imageText", "faq"] as BlockType[]).map((t) => (
                     <button
@@ -843,6 +932,11 @@ export function Editor({
               </div>
             ))}
           </div>
+          {!doc.hideThemeFooter && (
+            <div className="pn-store-header pn-store-footer" aria-hidden="true">
+              <span>Your theme&apos;s footer appears here</span>
+            </div>
+          )}
         </div>
         {liveUrl && !dirty && !meta.hasChanges && (
           <a className="pn-live-link" href={liveUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>

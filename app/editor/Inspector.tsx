@@ -915,6 +915,7 @@ export function PagePanel({
             : "Sections stay inside your theme's page column."}
         </small>
       </div>
+      <ThemeLayoutFields doc={doc} onDoc={onDoc} />
       <FontSelect id="pn-page-heading-font" label="Heading font" value={doc.headingFont} inheritLabel="Theme font" onChange={(v) => onDoc({ headingFont: v })} />
       <FontSelect id="pn-page-body-font" label="Text font" value={doc.bodyFont} inheritLabel="Theme font" onChange={(v) => onDoc({ bodyFont: v })} />
 
@@ -937,5 +938,35 @@ export function PagePanel({
         <textarea id="pn-seo-desc" rows={3} value={doc.seoDescription} onChange={(e) => onDoc({ seoDescription: e.target.value }, "seoDescription")} />
       </div>
     </>
+  );
+}
+
+/** Switches for hiding the theme's header, footer and page title, with a warning when a page is left without one. */
+function ThemeLayoutFields({ doc, onDoc }: { doc: PageDoc; onDoc: (patch: Partial<PageDoc>) => void }) {
+  const hasHeader = doc.blocks.some((b) => b.type === "header");
+  const hasFooter = doc.blocks.some((b) => b.type === "footer");
+  const box = (key: "hideThemeHeader" | "hideThemeFooter" | "hideThemeTitle", label: string) => (
+    <label className="pn-check">
+      <input type="checkbox" checked={doc[key]} onChange={(e) => onDoc({ [key]: e.target.checked })} />
+      {label}
+    </label>
+  );
+  return (
+    <div className="pn-field">
+      <span className="pn-label">Theme layout</span>
+      {box("hideThemeHeader", "Hide theme header")}
+      {box("hideThemeFooter", "Hide theme footer")}
+      {box("hideThemeTitle", "Hide page title")}
+      <small>
+        Use this when the page has its own Header and Footer sections (Header &amp; footer in Elements). Works with
+        Online Store 2.0 themes such as Dawn; check the page on your store after publishing.
+      </small>
+      {doc.hideThemeHeader && !hasHeader && (
+        <small className="pn-error">This page has no header: add a Header section, or show the theme&apos;s header.</small>
+      )}
+      {doc.hideThemeFooter && !hasFooter && (
+        <small className="pn-error">This page has no footer: add a Footer section, or show the theme&apos;s footer.</small>
+      )}
+    </div>
   );
 }
