@@ -5,7 +5,9 @@ import type { Page } from "@prisma/client";
 import prisma from "../db.server";
 import { PageView, type ResolvedData } from "../editor/render";
 import { findSampleTestimonial, parseDoc, SAMPLE_TESTIMONIAL_MESSAGE, type PageDoc } from "../editor/schema";
+import type { GlobalStyles } from "../editor/globalStyles";
 import { themeLayoutCss } from "../editor/styles";
+import { getGlobalStyles } from "./styles.server";
 import { gql, refsFor, resolveDoc, type Admin } from "./shopify-data.server";
 
 // Shown to anyone who opens the page in Shopify's own page editor, which can strip PageNest's
@@ -13,8 +15,8 @@ import { gql, refsFor, resolveDoc, type Admin } from "./shopify-data.server";
 const EDIT_NOTE =
   "<!-- Built with PageNest. To change this page, edit it in the PageNest app: edits made here are replaced the next time it is published. -->";
 
-export function renderBody(doc: PageDoc, data: ResolvedData): string {
-  return EDIT_NOTE + renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" />);
+export function renderBody(doc: PageDoc, data: ResolvedData, styles: GlobalStyles): string {
+  return EDIT_NOTE + renderToStaticMarkup(<PageView doc={doc} data={data} mode="live" styles={styles} />);
 }
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -93,8 +95,8 @@ export async function publishPage(
   const doc = parseDoc(content);
   // A refresh re-renders what is already live, so only a merchant's publish is checked here.
   if (!refreshOnly && findSampleTestimonial(doc)) throw new PublishError(SAMPLE_TESTIMONIAL_MESSAGE);
-  const data = await resolveDoc(admin, doc);
-  const body = renderBody(doc, data);
+  const [data, styles] = await Promise.all([resolveDoc(admin, doc), getGlobalStyles(page.shop)]);
+  const body = renderBody(doc, data, styles);
   const metafields = pageMetafields(doc);
   const bodyHash = hash(JSON.stringify([page.title, page.handle, body, metafields]));
 
@@ -168,6 +170,25 @@ export async function deleteShopifyPage(admin: Admin, page: Page): Promise<void>
   const res = await gql(admin, DELETE, { id: page.shopifyPageId });
   const errors: UserError[] = res.pageDelete.userErrors;
   if (errors.length && !isNotFound(errors)) throw new PublishError(describe(errors));
+}
+
+/**
+ * Re-render every published page of a shop with its live content, after Global styles change.
+ * Returns how many pages changed and how many failed.
+ */
+export async function republishAll(admin: Admin, shop: string): Promise<{ updated: number; failed: number }> {
+  const pages = await prisma.page.findMany({ where: { shop, isPublished: true }, orderBy: { publishedAt: "desc" } });
+  let updated = 0;
+  let failed = 0;
+  for (const page of pages) {
+    try {
+      if ((await publishPage(admin, page, { refreshOnly: true })) !== page) updated += 1;
+    } catch (err) {
+      failed += 1;
+      console.error(`PageNest: republish of ${page.id} after a styles change failed`, err);
+    }
+  }
+  return { updated, failed };
 }
 
 /**

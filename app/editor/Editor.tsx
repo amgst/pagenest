@@ -14,6 +14,7 @@ import {
   Loader2,
   Monitor,
   Paintbrush,
+  Palette,
   PanelsTopLeft,
   Pencil,
   Redo2,
@@ -28,6 +29,9 @@ import { BLOCK_ICONS } from "./icons";
 import { ContentPanel, PagePanel, StylePanel, type PickerApi } from "./Inspector";
 import { BlockView, type ResolvedData } from "./render";
 import { SectionFlyout, SectionsTab } from "./SectionLibrary";
+import { GlobalStylesDialog, type StylesTab } from "./GlobalStylesDialog";
+import { DEFAULT_GLOBAL_STYLES, type GlobalStyles } from "./globalStyles";
+import type { StylesResult } from "../routes/app.styles";
 import { buildSection, SECTION_MAP, type SectionCategoryId, type SectionPreset } from "./sections";
 import { pageCss } from "./styles";
 import {
@@ -75,6 +79,18 @@ const DND_TYPE = "application/x-pagenest";
 const serialize = (s: Snap) => JSON.stringify(s);
 
 // ----- undo history -----
+
+// The Global styles dialog, and the styles last saved from it.
+interface StylesUi {
+  open: StylesTab | null;
+  styles: GlobalStyles;
+}
+type StylesAction = { type: "open"; tab: StylesTab } | { type: "close" } | { type: "saved"; styles: GlobalStyles };
+function stylesReducer(state: StylesUi, action: StylesAction): StylesUi {
+  if (action.type === "open") return { ...state, open: action.tab };
+  if (action.type === "close") return { ...state, open: null };
+  return { open: null, styles: action.styles };
+}
 
 interface History {
   present: Snap;
@@ -141,6 +157,7 @@ export function Editor({
   shopUrl,
   shopName,
   loadWarning,
+  initialStyles = DEFAULT_GLOBAL_STYLES,
 }: {
   initialDoc: PageDoc;
   initialTitle: string;
@@ -150,9 +167,16 @@ export function Editor({
   shopUrl: string;
   shopName: string;
   loadWarning: string | null;
+  /** The store's Global styles. */
+  initialStyles?: GlobalStyles;
 }) {
   const shopify = useAppBridge();
   const fetcher = useFetcher<ActionResult>();
+  const stylesFetcher = useFetcher<StylesResult>();
+  const [stylesUi, stylesDispatch] = useReducer(stylesReducer, { open: null, styles: initialStyles });
+  const globalStyles = stylesUi.styles;
+  const savingStyles = stylesFetcher.state !== "idle";
+  const openStyles = (tab: StylesTab) => stylesDispatch({ type: "open", tab });
 
   // ----- document state + undo history -----
   const [hist, dispatch] = useReducer(historyReducer, undefined, () =>
@@ -478,11 +502,34 @@ export function Editor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher.data, fetcher.state]);
 
+  const saveStyles = (styles: GlobalStyles) =>
+    stylesFetcher.submit({ styles } as unknown as Parameters<typeof stylesFetcher.submit>[0], {
+      method: "post",
+      action: "/app/styles",
+      encType: "application/json",
+    });
+
+  useEffect(() => {
+    const r = stylesFetcher.data;
+    if (!r || stylesFetcher.state !== "idle") return;
+    if (!r.ok) {
+      shopify.toast.show(r.error, { isError: true, duration: 6000 });
+      return;
+    }
+    stylesDispatch({ type: "saved", styles: r.styles });
+    if (r.warning) shopify.toast.show(r.warning, { isError: true, duration: 8000 });
+    else if (r.failed) shopify.toast.show(`Global styles saved, but ${r.failed} live page(s) couldn't be updated. Publish them again.`, { isError: true, duration: 8000 });
+    else shopify.toast.show(r.updated ? `Global styles saved · ${r.updated} live page${r.updated === 1 ? "" : "s"} updated` : "Global styles saved");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stylesFetcher.data, stylesFetcher.state]);
+
   const discard = () => dispatch({ type: "discard" });
 
   // ----- keyboard shortcuts -----
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   const onKeyDown = (e: KeyboardEvent) => {
+    // The Global styles dialog handles its own keys; page shortcuts would edit the page behind it.
+    if (stylesUi.open) return;
     const mod = e.metaKey || e.ctrlKey;
     const target = e.target as HTMLElement;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable;
@@ -610,7 +657,12 @@ export function Editor({
 
   const liveUrl = meta.isPublished && handle ? `${shopUrl}/pages/${handle}` : null;
   const deviceWidth = DEVICES.find((d) => d.id === device)!.width;
-  const canvasCss = useMemo(() => pageCss(doc, device), [doc, device]);
+  const canvasCss = useMemo(() => pageCss(doc, device, globalStyles), [doc, device, globalStyles]);
+  const schemeUsage = useMemo(() => {
+    const n: Record<string, number> = {};
+    for (const b of doc.blocks) if (b.style.scheme) n[b.style.scheme] = (n[b.style.scheme] ?? 0) + 1;
+    return n;
+  }, [doc.blocks]);
   const menuBlock = menu ? doc.blocks.find((b) => b.id === menu.blockId) ?? null : null;
   const menuIndex = menuBlock ? doc.blocks.indexOf(menuBlock) : -1;
 
@@ -658,6 +710,9 @@ export function Editor({
           ))}
         </div>
         <div className="pn-toolbar-right">
+          <button type="button" className="pn-btn pn-gs-open" title="Global styles: store-wide colors, fonts and buttons" onClick={() => openStyles("schemes")}>
+            <Palette size={16} /> <span>Global styles</span>
+          </button>
           <button type="button" className="pn-icon-btn" title="Undo (Ctrl+Z)" disabled={!hist.past.length} onClick={undo}>
             <Undo2 size={17} />
           </button>
@@ -713,6 +768,7 @@ export function Editor({
             accent={doc.accent}
             headingFont={doc.headingFont}
             bodyFont={doc.bodyFont}
+            styles={globalStyles}
           />
         )}
         {libraryTab === "sections" ? (
@@ -928,6 +984,7 @@ export function Editor({
                   mode={preview ? "live" : "editor"}
                   scripts={false}
                   device={device}
+                  styles={globalStyles}
                 />
               </div>
             ))}
@@ -984,6 +1041,8 @@ export function Editor({
                   onDevice={setDevice}
                   api={api}
                   onStyle={(patch, key) => updateStyle(selected.id, patch, key)}
+                  styles={globalStyles}
+                  onEditSchemes={() => openStyles("schemes")}
                 />
               )}
               <div className="pn-inspect-actions">
@@ -1004,10 +1063,23 @@ export function Editor({
               onTitle={(v) => commit((s) => ({ ...s, title: v }), "title")}
               onHandle={(v) => commit((s) => ({ ...s, handle: v.toLowerCase().replace(/[^a-z0-9-]/g, "-") }), "handle")}
               onDoc={(patch, key) => commit((s) => ({ ...s, doc: { ...s.doc, ...patch } }), key)}
+              styles={globalStyles}
+              onEditStyles={() => openStyles("typography")}
             />
           )}
         </div>
       </aside>
+
+      {stylesUi.open && (
+        <GlobalStylesDialog
+          styles={globalStyles}
+          initialTab={stylesUi.open}
+          usage={schemeUsage}
+          saving={savingStyles}
+          onClose={() => stylesDispatch({ type: "close" })}
+          onSave={saveStyles}
+        />
+      )}
 
       {menu && menuBlock && (
         <div className="pn-context-menu" role="menu" style={{ left: menu.x, top: menu.y }}>

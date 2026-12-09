@@ -17,6 +17,7 @@ import {
   type PageDoc,
   type ResponsiveStyle,
 } from "./schema";
+import { DEFAULT_GLOBAL_STYLES, PILL, type GlobalStyles } from "./globalStyles";
 
 /** Widest screen that counts as tablet, and as mobile (px). */
 export const BREAKPOINTS = { tablet: 1024, mobile: 767 } as const;
@@ -137,12 +138,15 @@ function typeRules(block: Block, sel: string): { base: string[]; tablet: string[
 const media = (query: string, rules: string[]) => (rules.length ? [`@media ${query}{${rules.join("")}}`] : []);
 
 /** Google Fonts families used anywhere on the page, as one @import. */
-function fontImport(doc: PageDoc): string {
-  const ids = new Set([doc.headingFont, doc.bodyFont]);
-  for (const b of doc.blocks) {
-    ids.add(b.style.headingFont);
-    ids.add(b.style.bodyFont);
-  }
+function fontImport(doc: PageDoc, pageFonts: string[]): string {
+  const ids = [...pageFonts];
+  for (const b of doc.blocks) ids.push(b.style.headingFont, b.style.bodyFont);
+  return fontImportFor(ids);
+}
+
+/** One Google Fonts @import for the given FONTS ids ("" if none need loading). */
+export function fontImportFor(fontIds: string[]): string {
+  const ids = new Set(fontIds);
   const families = [...ids].map((id) => FONT_MAP[id]?.google).filter((g): g is string => !!g).sort();
   if (!families.length) return "";
   return `@import url("https://fonts.googleapis.com/css2?${families.map((f) => `family=${f}`).join("&")}&display=swap");`;
@@ -153,9 +157,13 @@ function fontImport(doc: PageDoc): string {
  * renders that device's rules unconditionally, for the editor canvas (whose width isn't the
  * window's) and for thumbnails.
  */
-export function pageCss(doc: PageDoc, target: "live" | Device): string {
+export function pageCss(doc: PageDoc, target: "live" | Device, styles: GlobalStyles = DEFAULT_GLOBAL_STYLES): string {
   const rules: string[] = [];
-  rules.push(...fontRules(".pn-root", doc.headingFont, doc.bodyFont));
+  // The page's own fonts, else the store's global ones.
+  const headingFont = doc.headingFont || styles.headingFont;
+  const bodyFont = doc.bodyFont || styles.bodyFont;
+  rules.push(...fontRules(".pn-root", headingFont, bodyFont, styles.headingWeight));
+  rules.push(...buttonRules(styles));
 
   const tablet: string[] = [];
   const mobile: string[] = [];
@@ -192,8 +200,16 @@ export function pageCss(doc: PageDoc, target: "live" | Device): string {
   }
 
   const css = rules.join("");
-  const imports = fontImport(doc);
+  const imports = fontImport(doc, [headingFont, bodyFont]);
   return css || imports ? imports + css : "";
+}
+
+/** Button shape and letter case from Global styles, read by the buttons' inline styles (see render.tsx). */
+function buttonRules(styles: GlobalStyles): string[] {
+  const vars: string[] = [];
+  if (styles.buttonRadius !== PILL) vars.push(`--pn-btn-radius:${styles.buttonRadius}px`);
+  if (styles.buttonCase === "uppercase") vars.push("--pn-btn-case:uppercase");
+  return vars.length ? [`.pn-root{${vars.join(";")}}`] : [];
 }
 
 /** Whether a block is hidden on `device` (or everywhere). */

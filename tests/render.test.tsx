@@ -24,6 +24,7 @@ import {
   TEMPLATES,
   videoEmbedUrl,
 } from "../app/editor/schema";
+import { DEFAULT_GLOBAL_STYLES, parseGlobalStyles } from "../app/editor/globalStyles";
 import {
   buildSection,
   PREVIEW_DATA,
@@ -506,4 +507,66 @@ test("the app embed script refreshes price, sale price and stock, and hides prod
   assert.equal(live.parts["button[type=submit]"].disabled, false);
   assert.equal(live.parts["button[type=submit]"].textContent, "Add to cart");
   assert.equal(gone.style.display, "none");
+});
+
+// ---------- Global styles ----------
+
+test("global styles are validated, and fall back to the defaults", () => {
+  assert.deepEqual(parseGlobalStyles(null), DEFAULT_GLOBAL_STYLES);
+  assert.deepEqual(parseGlobalStyles("{not json"), DEFAULT_GLOBAL_STYLES);
+  const s = parseGlobalStyles({
+    schemes: [{ id: "scheme-2", bg: "#ABCDEF", text: "red;}</style>", button: "#000000" }, { id: "scheme-9", bg: "#000000" }],
+    headingFont: "playfair",
+    bodyFont: "Comic Sans",
+    headingWeight: 650,
+    buttonRadius: -5,
+    buttonCase: "shouty",
+  });
+  assert.equal(s.schemes.length, 6, "always the six schemes");
+  assert.equal(s.schemes[1].bg, "#abcdef");
+  assert.equal(s.schemes[1].text, DEFAULT_GLOBAL_STYLES.schemes[1].text, "bad colors are dropped");
+  assert.equal(s.schemes[1].button, "#000000");
+  assert.equal(s.headingFont, "playfair");
+  assert.equal(s.bodyFont, "");
+  assert.equal(s.headingWeight, 0);
+  assert.equal(s.buttonRadius, 0);
+  assert.equal(s.buttonCase, "none");
+  assert.equal(normalizeStyle({ scheme: "scheme-7" }).scheme, "");
+  assert.equal(normalizeStyle({ scheme: "scheme-3" }).scheme, "scheme-3");
+});
+
+test("a section on a color scheme takes its background, text and button colors from Global styles", () => {
+  const styles = parseGlobalStyles({ schemes: [{ id: "scheme-6", bg: "#112233", text: "#fefefe", button: "#ffcc00", buttonText: "#112233" }] });
+  const hero = createBlock("hero");
+  hero.style = normalizeStyle({ scheme: "scheme-6", bg: "#ff0000", color: "#00ff00" });
+  const html = renderToStaticMarkup(<PageView doc={newDoc([hero])} data={data} mode="live" styles={styles} />);
+  assert.match(html, /background:#112233/);
+  assert.match(html, /color:#fefefe/);
+  assert.match(html, /--pn-btn-text:#112233/);
+  assert.match(html, /background:#ffcc00/, "buttons use the scheme's button color");
+  assert.doesNotMatch(html, /#ff0000|#00ff00/, "the section's own colors are ignored");
+
+  hero.style = { ...hero.style, scheme: "" };
+  assert.match(renderToStaticMarkup(<PageView doc={newDoc([hero])} data={data} mode="live" styles={styles} />), /background:#ff0000/);
+});
+
+test("global fonts and button shape apply where the page doesn't set its own", () => {
+  const styles = parseGlobalStyles({ headingFont: "playfair", bodyFont: "lato", headingWeight: 700, buttonRadius: 0, buttonCase: "uppercase" });
+  const doc = newDoc([createBlock("text")]);
+  const css = pageCss(doc, "live", styles);
+  assert.match(css, /family=Lato.*family=Playfair/);
+  assert.match(css, /\.pn-root :is\(h1,h2,h3,h4\)\{font-family:'Playfair Display', serif!important\}/);
+  assert.match(css, /\.pn-root :is\(h1,h2,h3,h4\)\{font-weight:700!important\}/);
+  assert.match(css, /\.pn-root\{--pn-btn-radius:0px;--pn-btn-case:uppercase\}/);
+
+  const own = pageCss({ ...doc, headingFont: "lora" }, "live", styles);
+  assert.match(own, /font-family:'Lora', serif/, "the page's own font wins");
+  assert.doesNotMatch(own, /Playfair/);
+  assert.equal(pageCss(doc, "live", DEFAULT_GLOBAL_STYLES), "", "defaults add nothing");
+});
+
+test("dark ready-made sections follow Global styles' Scheme 5", () => {
+  const dark = SECTIONS.filter((s) => (s.style as { scheme?: string } | undefined)?.scheme);
+  assert.ok(dark.length >= 8);
+  for (const preset of dark) assert.equal(buildSection(preset).style.scheme, "scheme-5", preset.id);
 });

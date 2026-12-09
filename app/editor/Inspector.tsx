@@ -20,6 +20,7 @@ import {
   BLOCK_MAP,
   num,
   asDateTime,
+  FONT_MAP,
   FONTS,
   resolveResponsive,
   str,
@@ -32,6 +33,7 @@ import {
   type PageDoc,
   type Props,
 } from "./schema";
+import { schemeName, schemeOf, type GlobalStyles } from "./globalStyles";
 
 export interface PickerApi {
   pickProducts(current: string[]): Promise<string[] | null>;
@@ -551,14 +553,19 @@ export function StylePanel({
   onDevice,
   onStyle,
   api,
+  styles,
+  onEditSchemes,
 }: {
   block: Block;
   device: Device;
   onDevice: (d: Device) => void;
   onStyle: (patch: Partial<BlockStyle>, coalesceKey?: string) => void;
   api: PickerApi;
+  styles: GlobalStyles;
+  onEditSchemes: () => void;
 }) {
   const s = block.style;
+  const scheme = schemeOf(s, styles);
   const id = (name: string) => `${block.id}-${name}`;
   const k = (name: string) => `${block.id}.style.${name}`;
 
@@ -643,6 +650,44 @@ export function StylePanel({
         </div>
       </Group>
 
+      <Group title="Colors" open>
+        <div className="pn-field">
+          <span className="pn-label">Color scheme</span>
+          <div className="pn-scheme-picker" role="radiogroup" aria-label="Color scheme">
+            <button type="button" role="radio" aria-checked={!scheme} className={`pn-scheme-custom${scheme ? "" : " on"}`} onClick={() => onStyle({ scheme: "" })}>
+              Custom
+            </button>
+            {styles.schemes.map((c) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scheme?.id === c.id}
+                key={c.id}
+                title={schemeName(c.id)}
+                aria-label={schemeName(c.id)}
+                className={scheme?.id === c.id ? "on" : ""}
+                style={{ background: c.bg, color: c.text }}
+                onClick={() => onStyle({ scheme: c.id })}
+              >
+                Aa
+                <i style={{ background: c.button }} />
+              </button>
+            ))}
+          </div>
+          <small>
+            {scheme
+              ? `Background, text and button colors come from ${schemeName(scheme.id)}, shared by every page. `
+              : "This section uses its own colors. Pick a scheme to share colors across pages. "}
+            <button type="button" className="pn-link" onClick={onEditSchemes}>
+              Edit color schemes
+            </button>
+          </small>
+        </div>
+        {!scheme && (
+          <ColorField id={id("color")} label="Text color" value={s.color} onChange={(v) => onStyle({ color: v }, k("color"))} />
+        )}
+      </Group>
+
       <Group title="Background">
         <div className="pn-field">
           <span className="pn-label">Type</span>
@@ -656,12 +701,14 @@ export function StylePanel({
             onChange={(v) => onStyle({ bgType: v as BlockStyle["bgType"] })}
           />
         </div>
-        <ColorField
-          id={id("bg")}
-          label={s.bgType === "gradient" ? "From" : s.bgType === "image" ? "Color behind the image" : "Background color"}
-          value={s.bg}
-          onChange={(v) => onStyle({ bg: v }, k("bg"))}
-        />
+        {!scheme && (
+          <ColorField
+            id={id("bg")}
+            label={s.bgType === "gradient" ? "From" : s.bgType === "image" ? "Color behind the image" : "Background color"}
+            value={s.bg}
+            onChange={(v) => onStyle({ bg: v }, k("bg"))}
+          />
+        )}
         {s.bgType === "gradient" && (
           <>
             <ColorField id={id("bg2")} label="To" value={s.bg2} onChange={(v) => onStyle({ bg2: v }, k("bg2"))} />
@@ -688,7 +735,6 @@ export function StylePanel({
       </Group>
 
       <Group title="Typography">
-        <ColorField id={id("color")} label="Text color" value={s.color} onChange={(v) => onStyle({ color: v }, k("color"))} />
         <FontSelect id={id("headingFont")} label="Heading font" value={s.headingFont} inheritLabel="Page font" onChange={(v) => onStyle({ headingFont: v })} />
         <FontSelect id={id("bodyFont")} label="Text font" value={s.bodyFont} inheritLabel="Page font" onChange={(v) => onStyle({ bodyFont: v })} />
         <div className="pn-field">
@@ -778,7 +824,7 @@ export function StylePanel({
   );
 }
 
-function FontSelect({
+export function FontSelect({
   id,
   label,
   value,
@@ -807,7 +853,7 @@ function FontSelect({
 
 const SWATCHES = ["#ffffff", "#faf7f5", "#fff1ed", "#eef3ee", "#eef2f8", "#25272d", "#e94d59"];
 
-function ColorField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+export function ColorField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);
   const [lastValue, setLastValue] = useState(value);
   if (value !== lastValue) {
@@ -844,7 +890,7 @@ function ColorField({ id, label, value, onChange }: { id: string; label: string;
   );
 }
 
-function Segmented({
+export function Segmented({
   value,
   options,
   onChange,
@@ -874,6 +920,8 @@ export function PagePanel({
   onTitle,
   onHandle,
   onDoc,
+  styles,
+  onEditStyles,
 }: {
   title: string;
   handle: string;
@@ -882,7 +930,10 @@ export function PagePanel({
   onTitle: (v: string) => void;
   onHandle: (v: string) => void;
   onDoc: (patch: Partial<PageDoc>, coalesceKey?: string) => void;
+  styles: GlobalStyles;
+  onEditStyles: () => void;
 }) {
+  const globalFont = (id: string) => `Global style (${FONT_MAP[id]?.label ?? "theme font"})`;
   const host = shopUrl.replace(/^https?:\/\//, "");
   const shownHandle = handle || "(from title)";
   const seoTitle = doc.seoTitle || title;
@@ -916,8 +967,17 @@ export function PagePanel({
         </small>
       </div>
       <ThemeLayoutFields doc={doc} onDoc={onDoc} />
-      <FontSelect id="pn-page-heading-font" label="Heading font" value={doc.headingFont} inheritLabel="Theme font" onChange={(v) => onDoc({ headingFont: v })} />
-      <FontSelect id="pn-page-body-font" label="Text font" value={doc.bodyFont} inheritLabel="Theme font" onChange={(v) => onDoc({ bodyFont: v })} />
+      <FontSelect id="pn-page-heading-font" label="Heading font" value={doc.headingFont} inheritLabel={globalFont(styles.headingFont)} onChange={(v) => onDoc({ headingFont: v })} />
+      <FontSelect id="pn-page-body-font" label="Text font" value={doc.bodyFont} inheritLabel={globalFont(styles.bodyFont)} onChange={(v) => onDoc({ bodyFont: v })} />
+      <div className="pn-field">
+        <small>
+          Store-wide fonts, color schemes and buttons are in{" "}
+          <button type="button" className="pn-link" onClick={onEditStyles}>
+            Global styles
+          </button>
+          .
+        </small>
+      </div>
 
       <h4 className="pn-subhead">Search engine listing</h4>
       <div className="pn-serp">

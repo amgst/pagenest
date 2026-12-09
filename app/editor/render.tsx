@@ -18,6 +18,7 @@ import {
   type Device,
   type PageDoc,
 } from "./schema";
+import { DEFAULT_GLOBAL_STYLES, schemeOf, type GlobalStyles } from "./globalStyles";
 import { blockClass, hiddenOn, pageCss, SHADOWS, sectionBackground } from "./styles";
 
 export interface ProductCard {
@@ -46,6 +47,12 @@ export interface ResolvedData {
 }
 
 export const EMPTY_DATA: ResolvedData = { products: {}, collections: {} };
+
+// Button text color, corner radius and letter case come from CSS variables: the radius and case from
+// Global styles (pageCss sets them on .pn-root), the text color from the section's color scheme.
+const BTN_TEXT = "var(--pn-btn-text,#ffffff)";
+const BTN_RADIUS = "var(--pn-btn-radius,999px)";
+const BTN_CASE = "var(--pn-btn-case,none)" as CSSProperties["textTransform"];
 
 export type RenderMode = "editor" | "live";
 
@@ -103,14 +110,16 @@ export function PageView({
   data,
   mode,
   thumbnail = false,
+  styles = DEFAULT_GLOBAL_STYLES,
 }: {
   doc: PageDoc;
   data: ResolvedData;
   mode: RenderMode;
   thumbnail?: boolean;
+  styles?: GlobalStyles;
 }) {
   const bleed = doc.fullWidth && mode === "live" && !thumbnail;
-  const css = (bleed ? FULL_BLEED_CSS : "") + pageCss(doc, mode === "live" && !thumbnail ? "live" : "desktop");
+  const css = (bleed ? FULL_BLEED_CSS : "") + pageCss(doc, mode === "live" && !thumbnail ? "live" : "desktop", styles);
   return (
     <div
       data-pagenest=""
@@ -119,7 +128,7 @@ export function PageView({
     >
       {css && <style dangerouslySetInnerHTML={{ __html: css }} />}
       {doc.blocks.map((b) => (
-        <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} scripts={!thumbnail} />
+        <BlockView key={b.id} block={b} accent={doc.accent} data={data} mode={mode} scripts={!thumbnail} styles={styles} />
       ))}
     </div>
   );
@@ -132,6 +141,7 @@ export function BlockView({
   mode,
   scripts = true,
   device = "desktop",
+  styles = DEFAULT_GLOBAL_STYLES,
 }: {
   block: Block;
   accent: string;
@@ -140,12 +150,16 @@ export function BlockView({
   scripts?: boolean;
   /** The device the editor is showing; used to fade sections hidden on it. */
   device?: Device;
+  styles?: GlobalStyles;
 }) {
   if (block.style.hidden && mode === "live") return null;
-  const ctx: Ctx = { accent, data, mode, scripts: scripts && mode === "live" };
-  const inner = renderInner(block, ctx);
+  // A color scheme stands in for the section's own background, text and button colors.
+  const scheme = schemeOf(block.style, styles);
+  const shown = scheme ? { ...block, style: { ...block.style, bg: scheme.bg, color: scheme.text } } : block;
+  const ctx: Ctx = { accent: scheme ? scheme.button : accent, data, mode, scripts: scripts && mode === "live" };
+  const inner = renderInner(shown, ctx);
   if (inner === null) return null;
-  const s = block.style;
+  const s = shown.style;
   const faded = mode === "editor" && hiddenOn(s, device);
   // A header is the containing block for its phone menu, and can stick to the top while scrolling.
   const sticky = block.type === "header" && str(block.props.sticky) === "yes";
@@ -166,6 +180,7 @@ export function BlockView({
         boxSizing: "border-box",
         opacity: faded ? 0.45 : undefined,
         ...(block.type === "header" ? { position: sticky ? "sticky" : "relative", top: sticky ? 0 : undefined, zIndex: 30 } : null),
+        ...(scheme ? ({ "--pn-btn-text": scheme.buttonText } as CSSProperties) : null),
       }}
     >
       <div
@@ -263,9 +278,10 @@ function Button({
       style={{
         display: "inline-block",
         background: outline ? "transparent" : accent,
-        color: outline ? accent : "#ffffff",
+        color: outline ? accent : BTN_TEXT,
         border: `2px solid ${accent}`,
-        borderRadius: 999,
+        borderRadius: BTN_RADIUS,
+        textTransform: BTN_CASE,
         padding: "12px 24px",
         fontWeight: 600,
         fontSize: 15,
@@ -521,8 +537,9 @@ function renderHeader(block: Block, ctx: Ctx): ReactNode {
         style={{
           display: "inline-block",
           background: ctx.accent,
-          color: "#ffffff",
-          borderRadius: 999,
+          color: BTN_TEXT,
+          borderRadius: BTN_RADIUS,
+          textTransform: BTN_CASE,
           padding: "9px 18px",
           fontWeight: 600,
           fontSize: 14,
@@ -556,7 +573,7 @@ function renderHeader(block: Block, ctx: Ctx): ReactNode {
               boxSizing: "border-box",
               borderRadius: 9,
               background: ctx.accent,
-              color: "#ffffff",
+              color: BTN_TEXT,
               fontSize: 10,
               fontWeight: 700,
               lineHeight: 1,
@@ -799,7 +816,8 @@ function ProductTile({ p, ctx, addToCart }: { p: ProductCard; ctx: Ctx; addToCar
             style={{
               width: "100%",
               padding: "10px 14px",
-              borderRadius: 999,
+              borderRadius: BTN_RADIUS,
+              textTransform: BTN_CASE,
               border: `1.5px solid ${ctx.accent}`,
               background: "transparent",
               color: ctx.accent,
@@ -1416,10 +1434,11 @@ function inputStyle(extra: CSSProperties = {}): CSSProperties {
 function submitStyle(accent: string): CSSProperties {
   return {
     padding: "12px 22px",
-    borderRadius: 999,
+    borderRadius: BTN_RADIUS,
+    textTransform: BTN_CASE,
     border: 0,
     background: accent,
-    color: "#fff",
+    color: BTN_TEXT,
     fontWeight: 600,
     fontSize: 15,
     cursor: "pointer",

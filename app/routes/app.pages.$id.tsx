@@ -8,6 +8,7 @@ import { EMPTY_DATA, type ResolvedData } from "../editor/render";
 import { parseDoc, toHandle } from "../editor/schema";
 import { ACCESS_DENIED_MESSAGE, getShopInfo, isAccessDenied, resolveDoc } from "../lib/shopify-data.server";
 import { publishPage, PublishError, unpublishPage } from "../lib/publish.server";
+import { getGlobalStyles } from "../lib/styles.server";
 import editorStyles from "../editor/editor.css?url";
 
 export const links: LinksFunction = () => [
@@ -33,6 +34,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   if (!page) throw new Response("Page not found", { status: 404 });
 
   const doc = parseDoc(page.content);
+  const globalStyles = await getGlobalStyles(session.shop);
   let data: ResolvedData = EMPTY_DATA;
   let shop = { name: session.shop.replace(".myshopify.com", ""), url: `https://${session.shop}` };
   let loadWarning: string | null = null;
@@ -52,6 +54,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     shopUrl: shop.url,
     shopName: shop.name,
     loadWarning,
+    globalStyles,
   };
 };
 
@@ -128,6 +131,7 @@ export default function EditPage() {
       shopUrl={d.shopUrl}
       shopName={d.shopName}
       loadWarning={d.loadWarning}
+      initialStyles={d.globalStyles}
     />
   );
 }

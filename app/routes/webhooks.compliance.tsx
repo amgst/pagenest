@@ -10,6 +10,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   if (topic === "SHOP_REDACT") {
     await prisma.page.deleteMany({ where: { shop } });
+    await prisma.shopSettings.deleteMany({ where: { shop } });
     await prisma.session.deleteMany({ where: { shop } });
   }
   return new Response();

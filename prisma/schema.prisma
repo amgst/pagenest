@@ -59,3 +59,11 @@ model Page {
 
   @@index([shop])
 }
+
+// Store-wide settings: one row per shop.
+model ShopSettings {
+  shop      String   @id
+  // JSON-encoded GlobalStyles (see app/editor/globalStyles.ts)
+  styles    String
+  updatedAt DateTime @updatedAt
+}

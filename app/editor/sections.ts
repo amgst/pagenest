@@ -54,7 +54,9 @@ export const SECTION_CATEGORIES: { id: SectionCategoryId; label: string }[] = [
   { id: "footers", label: "Footers" },
 ];
 
-const DARK = { bg: "#1d1e22", color: "#ffffff" };
+// Dark sections use Global styles' Scheme 5, so they follow the store's colors; bg/color are kept as
+// the section's own colors for when the merchant switches it to Custom.
+const DARK = { scheme: "scheme-5", bg: "#1d1e22", color: "#ffffff" };
 const empty = (n: number) => Array.from({ length: n }, () => ({ src: "", alt: "", link: "" }));
 
 export const SECTIONS: SectionPreset[] = [

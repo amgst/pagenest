@@ -37,6 +37,11 @@ export type Shadow = "none" | "soft" | "medium" | "strong";
 export type BgType = "color" | "gradient" | "image";
 
 export interface BlockStyle extends ResponsiveStyle {
+  /**
+   * A color scheme from Global styles ("scheme-1" … "scheme-6"): its background, text and button colors
+   * replace bg, color and the page accent. "" uses the section's own colors.
+   */
+  scheme: string;
   bgType: BgType;
   bg: string;
   /** Second gradient color. */
@@ -766,6 +771,7 @@ export const DEFAULT_STYLE: BlockStyle = {
   marginBottom: 0,
   headingSize: 0,
   textSize: 0,
+  scheme: "",
   bgType: "color",
   bg: "#ffffff",
   bg2: "#fff1ed",
@@ -860,6 +866,7 @@ export function normalizeStyle(raw: unknown, preset: StylePreset = {}): BlockSty
     marginBottom: clampNum(merged.marginBottom, 0, -200, 400),
     headingSize: clampNum(merged.headingSize, 0, 0, 160),
     textSize: clampNum(merged.textSize, 0, 0, 160),
+    scheme: typeof merged.scheme === "string" && /^scheme-[1-6]$/.test(merged.scheme) ? merged.scheme : "",
     bgType: pick(merged.bgType, BG_TYPES, d.bgType),
     bg: color(merged.bg, d.bg),
     bg2: color(merged.bg2, d.bg2),

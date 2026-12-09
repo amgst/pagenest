@@ -4,6 +4,7 @@ import { ChevronRight, Search, X } from "lucide-react";
 import { SECTION_ICONS } from "./icons";
 import { PageView } from "./render";
 import { newDoc, type PageDoc } from "./schema";
+import type { GlobalStyles } from "./globalStyles";
 import {
   PREVIEW_DATA,
   previewSection,
@@ -14,12 +15,12 @@ import {
   type SectionPreset,
 } from "./sections";
 
-type Fonts = Pick<PageDoc, "accent" | "headingFont" | "bodyFont">;
+type Fonts = Pick<PageDoc, "accent" | "headingFont" | "bodyFont"> & { styles: GlobalStyles };
 
 /** Make the preview's links and form fields unreachable by keyboard; it is only a picture. */
 const makeInert = (el: HTMLElement | null) => el?.setAttribute("inert", "");
 
-const SectionPreview = memo(function SectionPreview({ preset, accent, headingFont, bodyFont }: { preset: SectionPreset } & Fonts) {
+const SectionPreview = memo(function SectionPreview({ preset, accent, headingFont, bodyFont, styles }: { preset: SectionPreset } & Fonts) {
   const doc = useMemo(
     () => ({ ...newDoc([previewSection(preset)]), accent, headingFont, bodyFont }),
     [preset, accent, headingFont, bodyFont],
@@ -27,7 +28,7 @@ const SectionPreview = memo(function SectionPreview({ preset, accent, headingFon
   return (
     <div className="pn-sec-thumb" aria-hidden="true" ref={makeInert}>
       <div className="pn-sec-scale">
-        <PageView doc={doc} data={PREVIEW_DATA} mode="editor" thumbnail />
+        <PageView doc={doc} data={PREVIEW_DATA} mode="editor" thumbnail styles={styles} />
       </div>
     </div>
   );
